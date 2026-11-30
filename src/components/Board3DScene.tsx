@@ -53,19 +53,27 @@ interface ActorAnimState {
   squash: number;
 }
 
-function getPresetViews(totalSquares: number): Record<
+function getPresetViews(
+  totalSquares: number,
+  aspect: number = 1.4
+): Record<
   Exclude<CameraPreset, 'follow'>,
   { pos: [number, number, number]; target: [number, number, number] }
 > {
   const { width, depth } = getBoardSpan(totalSquares);
   const spanFactor = Math.max(width, depth) / 11.5;
+  const aspectPullback =
+    aspect < 1.15 ? Math.min(1.88, 1.15 / Math.max(0.54, aspect)) : 1;
+  const scale = spanFactor * aspectPullback;
+  const isNarrow = aspect < 1.05;
+
   return {
     overview: {
-      pos: [0.5 * spanFactor, 11.8 * spanFactor, 12.8 * spanFactor],
-      target: [0.4 * spanFactor, 0, 0.2 * spanFactor],
+      pos: [(isNarrow ? 0.35 : 0.5) * scale, 11.8 * scale, 12.8 * scale],
+      target: [(isNarrow ? 0.25 : 0.4) * spanFactor, 0, 0.2 * spanFactor],
     },
     top: {
-      pos: [0, 16.5 * spanFactor, 1.0 * spanFactor],
+      pos: [0, 16.5 * scale, 1.0 * scale],
       target: [0, 0, 0],
     },
   };
@@ -124,12 +132,13 @@ export const Board3DScene: React.FC<Board3DSceneProps> = ({
     cameraMoveActiveRef.current = true;
   }, [cameraPreset, totalSquares]);
 
-  // Refs for actors, board, dice & lighting so size/mode changes update without recreating WebGL
+  // Refs for actors, board, dice, lighting & viewport aspect
   const actorsRef = useRef<Map<string, ActorAnimState>>(new Map());
   const sceneRef = useRef<THREE.Scene | null>(null);
   const boardRef = useRef<BuiltBoard3D | null>(null);
   const dice3DRef = useRef<BuiltDice3D | null>(null);
   const keyLightRef = useRef<THREE.DirectionalLight | null>(null);
+  const aspectRef = useRef<number>(1.4);
   const maxAnisotropyRef = useRef<number>(1);
   const curveCacheRef = useRef<Map<string, THREE.CatmullRomCurve3>>(new Map());
 
@@ -249,12 +258,15 @@ export const Board3DScene: React.FC<Board3DSceneProps> = ({
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
-    const initW = container.clientWidth || window.innerWidth;
-    const initH = container.clientHeight || window.innerHeight - 64;
+    const initW = Math.max(1, container.clientWidth || window.innerWidth);
+    const initH = Math.max(1, container.clientHeight || window.innerHeight - 56);
+    const initAspect = initW / initH;
+    aspectRef.current = initAspect;
     renderer.setSize(initW, initH);
     renderer.domElement.style.display = 'block';
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
+    renderer.domElement.style.touchAction = 'none';
     container.appendChild(renderer.domElement);
 
     const onContextLost = (e: Event) => {
@@ -271,7 +283,7 @@ export const Board3DScene: React.FC<Board3DSceneProps> = ({
     const scene = new THREE.Scene();
     sceneRef.current = scene;
     scene.background = new THREE.Color('#DDD3C1');
-    scene.fog = new THREE.Fog(0xddd3c1, 28, 56);
+    scene.fog = new THREE.Fog(0xddd3c1, 30, 64);
 
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
     scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
@@ -279,8 +291,8 @@ export const Board3DScene: React.FC<Board3DSceneProps> = ({
     pmremGenerator.dispose();
 
     // Camera & OrbitControls
-    const initViews = getPresetViews(propsRef.current.totalSquares);
-    const camera = new THREE.PerspectiveCamera(42, initW / initH, 0.1, 120);
+    const initViews = getPresetViews(propsRef.current.totalSquares, initAspect);
+    const camera = new THREE.PerspectiveCamera(42, initAspect, 0.1, 140);
     camera.position.set(...initViews.overview.pos);
 
     const controls = new OrbitControls(camera, renderer.domElement);
@@ -290,7 +302,7 @@ export const Board3DScene: React.FC<Board3DSceneProps> = ({
     controls.minPolarAngle = 0.12;
     controls.maxPolarAngle = Math.PI * 0.43;
     controls.minDistance = 7.5;
-    controls.maxDistance = 30;
+    controls.maxDistance = 42;
     controls.enablePan = true;
 
     const handleControlStart = () => {
@@ -405,9 +417,14 @@ export const Board3DScene: React.FC<Board3DSceneProps> = ({
     // Resize Observer
     const handleResize = () => {
       if (!container) return;
-      const w = container.clientWidth || window.innerWidth;
-      const h = container.clientHeight || window.innerHeight - 64;
-      camera.aspect = w / h;
+      const w = Math.max(1, container.clientWidth || window.innerWidth);
+      const h = Math.max(1, container.clientHeight || window.innerHeight - 56);
+      const nextAspect = w / h;
+      if (Math.abs(nextAspect - aspectRef.current) > 0.12) {
+        cameraMoveActiveRef.current = true;
+      }
+      aspectRef.current = nextAspect;
+      camera.aspect = nextAspect;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
     };
@@ -708,6 +725,10 @@ export const Board3DScene: React.FC<Board3DSceneProps> = ({
       });
 
       // Camera Preset Damping
+      const currAspect = aspectRef.current;
+      const followPullback =
+        currAspect < 1.0 ? Math.min(1.45, 1.0 / Math.max(0.65, currAspect)) : 1;
+
       if (presetNow === 'follow' && activePlayer) {
         const actor = actorsRef.current.get(activePlayer.id);
         if (actor) {
@@ -718,8 +739,8 @@ export const Board3DScene: React.FC<Board3DSceneProps> = ({
           if (cameraMoveActiveRef.current) {
             _v2.set(
               _v1.x + 0.6 * currTileScale,
-              7.6 * (0.88 + 0.12 * spanFactor),
-              _v1.z + 7.2 * (0.88 + 0.12 * spanFactor)
+              7.6 * (0.88 + 0.12 * spanFactor) * followPullback,
+              _v1.z + 7.2 * (0.88 + 0.12 * spanFactor) * followPullback
             );
             camera.position.x = THREE.MathUtils.damp(camera.position.x, _v2.x, 4, dt);
             camera.position.y = THREE.MathUtils.damp(camera.position.y, _v2.y, 4, dt);
@@ -727,7 +748,7 @@ export const Board3DScene: React.FC<Board3DSceneProps> = ({
           }
         }
       } else if (cameraMoveActiveRef.current && presetNow !== 'follow') {
-        const view = getPresetViews(currTotalSquares)[presetNow];
+        const view = getPresetViews(currTotalSquares, currAspect)[presetNow];
         camera.position.x = THREE.MathUtils.damp(camera.position.x, view.pos[0], 6, dt);
         camera.position.y = THREE.MathUtils.damp(camera.position.y, view.pos[1], 6, dt);
         camera.position.z = THREE.MathUtils.damp(camera.position.z, view.pos[2], 6, dt);

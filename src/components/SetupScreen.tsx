@@ -84,14 +84,14 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 shrink-0">
+        <div className="flex flex-wrap items-center gap-3 w-full lg:w-auto shrink-0">
           <button
             type="button"
             onClick={() => {
               sound.playClick();
               onUseCharacterNames();
             }}
-            className="min-h-[42px] px-4 py-2 rounded-xl border border-[#D7CFC1] bg-[#FAF8F3] text-sm font-medium text-[#3B423D] hover:bg-[#EFECE3] transition-colors flex items-center gap-2 whitespace-nowrap cursor-pointer"
+            className="min-h-[44px] px-4 py-2 rounded-xl border border-[#D7CFC1] bg-[#FAF8F3] text-sm font-medium text-[#3B423D] hover:bg-[#EFECE3] transition-colors flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
           >
             <Shuffle className="w-4 h-4 shrink-0" />
             <span>Fill Cute Names</span>
@@ -99,7 +99,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
           <button
             type="button"
             onClick={onStartGame}
-            className="min-h-[44px] px-6 py-2.5 rounded-xl bg-[#2F6B4F] text-white text-sm font-semibold shadow-[0_3px_0_#1D4734] hover:bg-[#275A42] active:translate-y-0.5 transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer"
+            className="flex-1 sm:flex-initial min-h-[44px] px-6 py-2.5 rounded-xl bg-[#2F6B4F] text-white text-sm font-semibold shadow-[0_3px_0_#1D4734] hover:bg-[#275A42] active:translate-y-0.5 transition-all flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
           >
             <Play className="w-4 h-4 fill-current shrink-0" />
             <span>Start Game</span>
@@ -201,7 +201,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
         {/* Total Blocks Selector */}
         <div className="rounded-2xl bg-[#FAF8F3] border border-[#E2DBCD] p-4 sm:p-5">
           <div className="flex flex-col gap-3">
-            <div className="flex items-start justify-between gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
               <div>
                 <h2 className="text-sm font-semibold text-[#1F2421]">
                   Total Blocks
@@ -224,7 +224,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
                   }}
                   disabled={totalSquares <= MIN_TOTAL_SQUARES}
                   aria-label="Decrease blocks by 10"
-                  className="w-8 h-8 rounded-lg border border-[#D7CFC1] bg-white flex items-center justify-center text-[#3B423D] hover:bg-[#EFECE3] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                  className="w-10 h-10 sm:w-9 sm:h-9 rounded-lg border border-[#D7CFC1] bg-white flex items-center justify-center text-[#3B423D] hover:bg-[#EFECE3] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                 >
                   <Minus className="w-3.5 h-3.5" />
                 </button>
@@ -234,6 +234,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
                 <input
                   id="custom-total-blocks"
                   type="number"
+                  inputMode="numeric"
                   min={MIN_TOTAL_SQUARES}
                   max={MAX_TOTAL_SQUARES}
                   value={customDraft}
@@ -256,7 +257,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
                       e.currentTarget.blur();
                     }
                   }}
-                  className="w-14 h-8 px-1.5 rounded-lg border border-[#D7CFC1] bg-white text-center font-mono-num text-xs font-semibold text-[#1F2421] focus:outline-none focus:border-[#2F6B4F]"
+                  className="w-14 h-10 sm:h-9 px-1.5 rounded-lg border border-[#D7CFC1] bg-white text-center font-mono-num text-xs font-semibold text-[#1F2421] focus:outline-none focus:border-[#2F6B4F]"
                 />
                 <button
                   type="button"
@@ -269,7 +270,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
                   }}
                   disabled={totalSquares >= MAX_TOTAL_SQUARES}
                   aria-label="Increase blocks by 10"
-                  className="w-8 h-8 rounded-lg border border-[#D7CFC1] bg-white flex items-center justify-center text-[#3B423D] hover:bg-[#EFECE3] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                  className="w-10 h-10 sm:w-9 sm:h-9 rounded-lg border border-[#D7CFC1] bg-white flex items-center justify-center text-[#3B423D] hover:bg-[#EFECE3] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
                 </button>
@@ -292,13 +293,20 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
                       onChangeTotalSquares(preset.value);
                     }}
                     aria-pressed={selected}
-                    className={`min-h-[40px] px-2 rounded-lg font-mono-num text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
+                    className={`min-h-[40px] px-1.5 sm:px-2 rounded-lg font-mono-num text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
                       selected
                         ? 'bg-[#2F6B4F] text-white shadow-sm'
                         : 'text-[#4C524E] hover:text-[#1F2421] hover:bg-[#E2DBCD]/60'
                     }`}
                   >
-                    {preset.value === 100 ? '100 (Default)' : preset.label}
+                    {preset.value === 100 ? (
+                      <>
+                        <span className="sm:hidden">100</span>
+                        <span className="hidden sm:inline">100 (Default)</span>
+                      </>
+                    ) : (
+                      preset.label
+                    )}
                   </button>
                 );
               })}
@@ -487,10 +495,10 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
         <button
           type="button"
           onClick={onStartGame}
-          className="min-h-[48px] px-8 py-3 rounded-xl bg-[#2F6B4F] text-white text-base font-semibold shadow-[0_4px_0_#1D4734] hover:bg-[#275A42] active:translate-y-0.5 transition-all flex items-center gap-2.5 cursor-pointer"
+          className="w-full sm:w-auto min-h-[48px] px-6 sm:px-8 py-3 rounded-xl bg-[#2F6B4F] text-white text-sm sm:text-base font-semibold shadow-[0_4px_0_#1D4734] hover:bg-[#275A42] active:translate-y-0.5 transition-all flex items-center justify-center gap-2.5 cursor-pointer"
         >
           <Play className="w-4 h-4 fill-current shrink-0" />
-          <span>
+          <span className="truncate">
             Start {playerCount}-Player{' '}
             {gameMode === 'slides' ? 'Slides & Ladders' : 'Snakes & Ladders'} · {totalSquares} Blocks
           </span>

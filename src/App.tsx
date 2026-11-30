@@ -536,48 +536,51 @@ export default function App() {
     <div className="min-h-screen flex flex-col bg-[#F4F1EA] text-[#1F2421]">
       {/* Top Bar: Clean 3-zone Tabletop Header */}
       <header className="bg-[#FAF8F3] border-b border-[#E2DBCD] relative z-30 shrink-0">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
-          <div className="font-display text-lg sm:text-xl font-bold text-[#1F2421] tracking-tight whitespace-nowrap shrink-0">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 h-14 flex items-center justify-between gap-2 sm:gap-4">
+          <div className="font-display text-base sm:text-xl font-bold text-[#1F2421] tracking-tight truncate min-w-0">
             {modeTitle}
           </div>
 
-          <nav className="flex items-center gap-2 sm:gap-4 text-sm font-medium text-[#4C524E]">
+          <nav className="flex items-center gap-1 sm:gap-3 text-sm font-medium text-[#4C524E] shrink-0">
             <button
               type="button"
               onClick={() => {
                 sound.playClick();
                 setRulesOpen(true);
               }}
-              className="min-h-[38px] px-2.5 py-1.5 rounded-lg hover:bg-[#EFECE3] hover:text-[#1F2421] transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              aria-label="Game Rules"
+              className="min-h-[40px] px-2 sm:px-2.5 py-1.5 rounded-lg hover:bg-[#EFECE3] hover:text-[#1F2421] transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <BookOpen className="w-4 h-4 shrink-0" />
-              <span>Rules</span>
+              <span className="hidden sm:inline">Rules</span>
             </button>
 
             <button
               type="button"
               onClick={toggleSound}
               aria-pressed={soundEnabled}
-              className="min-h-[38px] px-2.5 py-1.5 rounded-lg hover:bg-[#EFECE3] hover:text-[#1F2421] transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              aria-label={soundEnabled ? 'Mute sound' : 'Enable sound'}
+              className="min-h-[40px] px-2 sm:px-2.5 py-1.5 rounded-lg hover:bg-[#EFECE3] hover:text-[#1F2421] transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
             >
               {soundEnabled ? (
                 <Volume2 className="w-4 h-4 shrink-0" />
               ) : (
                 <VolumeX className="w-4 h-4 shrink-0" />
               )}
-              <span className="hidden sm:inline">
+              <span className="hidden md:inline">
                 {soundEnabled ? 'Sound On' : 'Muted'}
               </span>
             </button>
           </nav>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {phase !== 'SETUP' && (
               <>
                 <button
                   type="button"
                   onClick={() => startNewGame()}
-                  className="min-h-[38px] px-3 py-1.5 rounded-xl border border-[#D7CFC1] bg-white text-xs sm:text-sm font-semibold text-[#3B423D] hover:bg-[#EFECE3] transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                  aria-label="Restart game"
+                  className="min-h-[40px] px-2.5 sm:px-3 py-1.5 rounded-xl border border-[#D7CFC1] bg-white text-xs sm:text-sm font-semibold text-[#3B423D] hover:bg-[#EFECE3] transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <RotateCcw className="w-3.5 h-3.5 shrink-0" />
                   <span className="hidden sm:inline">Restart</span>
@@ -585,7 +588,8 @@ export default function App() {
                 <button
                   type="button"
                   onClick={handleBackToSetup}
-                  className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#2F6B4F] text-white text-xs sm:text-sm font-semibold hover:bg-[#275A42] transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                  aria-label="Change players"
+                  className="min-h-[40px] px-2.5 sm:px-3 py-1.5 rounded-xl bg-[#2F6B4F] text-white text-xs sm:text-sm font-semibold hover:bg-[#275A42] transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Users className="w-3.5 h-3.5 shrink-0" />
                   <span>Players</span>
@@ -616,9 +620,9 @@ export default function App() {
             onStartGame={() => startNewGame()}
           />
         ) : (
-          <div className="flex-1 flex flex-col lg:flex-row h-[calc(100vh-3.5rem)] min-h-[540px] overflow-hidden">
+          <div className="flex-1 flex flex-col lg:flex-row h-[calc(100dvh-3.5rem)] min-h-0 overflow-hidden">
             {/* Left/Center: Unobstructed 3D Tabletop Viewport */}
-            <div className="relative flex-1 min-w-0 h-full overflow-hidden">
+            <div className="relative flex-1 min-w-0 min-h-[45dvh] lg:min-h-0 h-full overflow-hidden">
               <Board3DScene
                 gameMode={gameMode}
                 totalSquares={totalSquares}
@@ -640,24 +644,24 @@ export default function App() {
               {/* Floating Top-Center Active Turn Name Tag */}
               {activePlayer && (
                 <div
-                  className="absolute top-3 left-1/2 -translate-x-1/2 z-20 pointer-events-none max-w-[calc(100%-2rem)]"
+                  className="absolute top-2.5 sm:top-3 left-1/2 -translate-x-1/2 z-20 pointer-events-none max-w-[calc(100%-1.5rem)]"
                   aria-live="polite"
                 >
                   <div
                     style={{ borderColor: activeChar.accentColor }}
-                    className="flex items-center gap-3 rounded-2xl bg-[#FAF8F3]/95 border-2 px-3.5 py-2 shadow-md"
+                    className="flex items-center gap-2.5 sm:gap-3 rounded-2xl bg-[#FAF8F3]/95 border-2 px-3 py-1.5 sm:px-3.5 sm:py-2 shadow-md"
                   >
                     <CharacterAvatar
                       characterId={activePlayer.characterId}
-                      size={42}
+                      size={36}
                       isActive={!winner}
                       showCrown={activePlayer.finishRank === 1}
                     />
                     <div className="min-w-0">
-                      <div className="text-sm font-bold text-[#1F2421] leading-tight truncate max-w-[190px] sm:max-w-[260px]">
+                      <div className="text-xs sm:text-sm font-bold text-[#1F2421] leading-tight truncate max-w-[165px] sm:max-w-[260px]">
                         {activePlayer.name}
                       </div>
-                      <div className="mt-0.5 flex items-center gap-1.5 text-xs text-[#5A605C] whitespace-nowrap">
+                      <div className="mt-0.5 flex items-center gap-1.5 text-[11px] sm:text-xs text-[#5A605C] whitespace-nowrap">
                         <span
                           className="font-semibold"
                           style={{ color: activeChar.textColor }}
@@ -687,7 +691,7 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Expand Panel Button when Collapsed */}
+              {/* Expand Panel Button when Collapsed (thumb-zone on mobile, top-right on laptop) */}
               {panelCollapsed && (
                 <button
                   type="button"
@@ -695,7 +699,7 @@ export default function App() {
                     sound.playClick();
                     setPanelCollapsed(false);
                   }}
-                  className="absolute top-3 right-3 z-20 min-h-[38px] px-3 py-1.5 rounded-xl bg-[#FAF8F3]/95 border border-[#D7CFC1] text-xs font-semibold text-[#1F2421] shadow-md flex items-center gap-1.5 cursor-pointer hover:bg-white"
+                  className="absolute bottom-3 right-3 lg:top-3 lg:bottom-auto z-20 min-h-[42px] px-3.5 py-2 rounded-xl bg-[#FAF8F3]/95 border border-[#D7CFC1] text-xs font-semibold text-[#1F2421] shadow-md flex items-center gap-1.5 cursor-pointer hover:bg-white"
                 >
                   <PanelRightOpen className="w-4 h-4" />
                   <span>Show Controls</span>
@@ -703,18 +707,18 @@ export default function App() {
               )}
             </div>
 
-            {/* Right Side: Compact Game Control Sidebar */}
+            {/* Right Side (Laptop) / Bottom Tray (Mobile): Compact Game Control Sidebar */}
             {!panelCollapsed && activePlayer && (
               <aside
                 aria-label="Game controls"
-                className="w-full lg:w-[292px] shrink-0 bg-[#FAF8F3] border-t lg:border-t-0 lg:border-l border-[#E2DBCD] p-3.5 flex flex-col gap-3 overflow-y-auto z-20"
+                className="w-full max-h-[46dvh] lg:max-h-none lg:w-[296px] shrink-0 bg-[#FAF8F3] border-t lg:border-t-0 lg:border-l border-[#E2DBCD] p-3 sm:p-3.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] flex flex-col gap-2.5 sm:gap-3 overflow-y-auto z-20"
               >
                 {/* Current Turn Header + Collapse Toggle */}
-                <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-[#EAE4D7]">
+                <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#EAE4D7]">
                   <div className="flex items-center gap-2.5 min-w-0">
                     <CharacterAvatar
                       characterId={activePlayer.characterId}
-                      size={38}
+                      size={36}
                       isActive
                     />
                     <div className="min-w-0">
@@ -732,9 +736,9 @@ export default function App() {
                       sound.playClick();
                       setPanelCollapsed(true);
                     }}
-                    title="Hide right controls (H)"
+                    title="Hide controls (H)"
                     aria-label="Hide controls"
-                    className="w-8 h-8 rounded-lg flex items-center justify-center text-[#5A605C] hover:bg-[#ECE7DB] hover:text-[#1F2421] shrink-0 cursor-pointer"
+                    className="w-10 h-10 lg:w-8 lg:h-8 rounded-lg flex items-center justify-center text-[#5A605C] hover:bg-[#ECE7DB] hover:text-[#1F2421] shrink-0 cursor-pointer"
                   >
                     <PanelRightClose className="w-4 h-4" />
                   </button>
@@ -760,7 +764,7 @@ export default function App() {
                 />
 
                 {/* Compact Camera Angle Switcher */}
-                <div className="pt-2.5 border-t border-[#EAE4D7] flex items-center justify-between gap-2">
+                <div className="pt-2 border-t border-[#EAE4D7] flex items-center justify-between gap-2">
                   <span className="text-[11px] font-semibold text-[#616762] flex items-center gap-1 shrink-0">
                     <Eye className="w-3.5 h-3.5" />
                     <span>View</span>
@@ -787,7 +791,7 @@ export default function App() {
                             setCameraPreset(cam.id);
                           }}
                           aria-pressed={selected}
-                          className={`min-h-[30px] px-2 py-1 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                          className={`min-h-[36px] lg:min-h-[30px] px-2.5 lg:px-2 py-1 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                             selected
                               ? 'bg-white text-[#1F2421] shadow-xs'
                               : 'text-[#5A605C] hover:text-[#1F2421]'
@@ -800,13 +804,13 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Compact 2–6 Players Standings */}
-                <div className="pt-2.5 border-t border-[#EAE4D7]">
+                {/* Compact 2–6 Players Standings (2 columns on mobile, 1 column on laptop) */}
+                <div className="pt-2 border-t border-[#EAE4D7]">
                   <div className="flex items-center justify-between text-[11px] font-semibold text-[#616762] mb-1.5">
                     <span>Players ({players.length})</span>
                     <span>Goal: {totalSquares}</span>
                   </div>
-                  <div className="space-y-1">
+                  <div className="grid grid-cols-2 gap-1.5 lg:grid-cols-1 lg:gap-1">
                     {players.map((p, idx) => {
                       const isFinished = p.finishRank !== undefined;
                       const isCurrent =
@@ -820,7 +824,7 @@ export default function App() {
                               ? { borderColor: char.accentColor }
                               : undefined
                           }
-                          className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg border transition-colors ${
+                          className={`flex items-center justify-between gap-1.5 sm:gap-2 px-2 py-1.5 rounded-lg border transition-colors ${
                             isCurrent
                               ? 'bg-white shadow-xs'
                               : isFinished
@@ -828,10 +832,10 @@ export default function App() {
                                 : 'bg-[#F3EFE5]/70 border-transparent'
                           }`}
                         >
-                          <div className="flex items-center gap-2 min-w-0">
+                          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
                             <CharacterAvatar
                               characterId={p.characterId}
-                              size={26}
+                              size={24}
                               isActive={isCurrent}
                               showCrown={p.finishRank === 1}
                             />
@@ -840,8 +844,8 @@ export default function App() {
                             </span>
                             {isCurrent && (
                               <span
-                                className="text-[10px] font-bold shrink-0"
-                                style={{ color: char.accentColor }}
+                                className="hidden lg:inline text-[10px] font-bold shrink-0"
+                                style={{ color: char.textColor }}
                               >
                                 Turn
                               </span>

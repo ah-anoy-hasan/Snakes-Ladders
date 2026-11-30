@@ -97,7 +97,7 @@ export const Dice3D: React.FC<Dice3DProps> = ({
           disabled={disabled}
           style={!disabled ? { backgroundColor: accentColor } : undefined}
           className={`w-full ${
-            compact ? 'min-h-[40px] px-3 py-2 text-xs' : 'min-h-[48px] px-5 py-3 text-sm'
+            compact ? 'min-h-[44px] px-3 py-2 text-xs' : 'min-h-[48px] px-5 py-3 text-sm'
           } rounded-xl font-semibold text-white flex items-center justify-center gap-1.5 transition-all duration-150 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2F6B4F] ${
             disabled
               ? 'bg-[#A5A9A4] cursor-not-allowed'
@@ -108,7 +108,10 @@ export const Dice3D: React.FC<Dice3DProps> = ({
           <span className="truncate">{buttonLabel}</span>
         </button>
         <p className="mt-1 text-[11px] text-[#5A605C]">
-          Press <kbd className="font-mono-num font-semibold text-[#1F2421]">Space</kbd> or click to roll
+          <span className="sm:hidden">Tap dice or button to roll</span>
+          <span className="hidden sm:inline">
+            Press <kbd className="font-mono-num font-semibold text-[#1F2421]">Space</kbd> or click to roll
+          </span>
         </p>
       </div>
     </div>

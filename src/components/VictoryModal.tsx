@@ -43,7 +43,7 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
       aria-modal="true"
       aria-labelledby="victory-title"
     >
-      <div className="w-full max-w-md rounded-2xl bg-[#FAF8F3] border border-[#DDD6C8] shadow-2xl p-6 text-center">
+      <div className="w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-2xl bg-[#FAF8F3] border border-[#DDD6C8] shadow-2xl p-5 sm:p-6 text-center">
         <div className="flex justify-center mt-2">
           <CharacterAvatar
             characterId={winner.characterId}

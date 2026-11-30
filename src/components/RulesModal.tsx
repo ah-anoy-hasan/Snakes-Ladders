@@ -39,7 +39,7 @@ export const RulesModal: React.FC<RulesModalProps> = ({
       aria-modal="true"
       aria-labelledby="rules-title"
     >
-      <div className="w-full max-w-lg rounded-2xl bg-[#FAF8F3] border border-[#DDD6C8] shadow-xl p-6">
+      <div className="w-full max-w-lg max-h-[90dvh] overflow-y-auto rounded-2xl bg-[#FAF8F3] border border-[#DDD6C8] shadow-xl p-5 sm:p-6">
         <div className="flex items-center justify-between pb-4 border-b border-[#E7E1D5]">
           <h2 id="rules-title" className="font-display text-xl font-bold text-[#1F2421]">
             How to Play · {isSlides ? 'Slides & Ladders' : 'Snakes & Ladders'}
