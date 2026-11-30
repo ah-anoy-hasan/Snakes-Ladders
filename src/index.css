@@ -1,0 +1,62 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-display: 'Fraunces', Georgia, serif;
+    --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background-color: #F4F1EA;
+    color: #1F2421;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes dice-tumble {
+  0% { transform: rotate(0deg) scale(1); }
+  25% { transform: rotate(-14deg) scale(1.08) translateY(-3px); }
+  50% { transform: rotate(12deg) scale(1.05) translateY(1px); }
+  75% { transform: rotate(-8deg) scale(1.07) translateY(-2px); }
+  100% { transform: rotate(0deg) scale(1); }
+}
+
+@keyframes token-hop {
+  0%, 100% { transform: translateY(0) scale(1); }
+  45% { transform: translateY(-10px) scale(1.08); }
+}
+
+@keyframes gentle-bob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-3px); }
+}
+
+.animate-dice-tumble {
+  animation: dice-tumble 0.36s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.animate-token-hop {
+  animation: token-hop 0.16s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.animate-gentle-bob {
+  animation: gentle-bob 1.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-dice-tumble,
+  .animate-token-hop,
+  .animate-gentle-bob {
+    animation: none !important;
+  }
+}

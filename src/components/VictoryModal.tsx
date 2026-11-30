@@ -1,0 +1,177 @@
+import React from 'react';
+import { RotateCcw, Users } from 'lucide-react';
+import { getCharacterById } from '../data/characters';
+import { GameMode, Player } from '../types/game';
+import { CharacterAvatar } from './CharacterAvatar';
+
+interface VictoryModalProps {
+  gameMode: GameMode;
+  totalSquares: number;
+  winner: Player;
+  players: Player[];
+  onPlayAgain: () => void;
+  onChangePlayers: () => void;
+}
+
+function formatOrdinal(n: number): string {
+  if (n === 1) return '1st';
+  if (n === 2) return '2nd';
+  if (n === 3) return '3rd';
+  return `${n}th`;
+}
+
+export const VictoryModal: React.FC<VictoryModalProps> = ({
+  gameMode,
+  totalSquares,
+  winner,
+  players,
+  onPlayAgain,
+  onChangePlayers,
+}) => {
+  const winnerChar = getCharacterById(winner.characterId);
+  const standings = [...players].sort((a, b) => {
+    const rankA = a.finishRank ?? players.length;
+    const rankB = b.finishRank ?? players.length;
+    if (rankA !== rankB) return rankA - rankB;
+    return b.position - a.position;
+  });
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#1F2421]/55"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="victory-title"
+    >
+      <div className="w-full max-w-md rounded-2xl bg-[#FAF8F3] border border-[#DDD6C8] shadow-2xl p-6 text-center">
+        <div className="flex justify-center mt-2">
+          <CharacterAvatar
+            characterId={winner.characterId}
+            size={88}
+            isActive
+            showCrown
+          />
+        </div>
+
+        <p className="mt-4 text-xs font-medium text-[#616762]">
+          1st Place Champion · {gameMode === 'slides' ? 'Slides & Ladders' : 'Snakes & Ladders'}
+        </p>
+        <h2
+          id="victory-title"
+          className="mt-1 font-display text-2xl sm:text-3xl font-bold text-[#1F2421]"
+          style={{ textWrap: 'balance' }}
+        >
+          {winner.name} Wins 1st Place!
+        </h2>
+        <p className="mt-1 text-sm text-[#5A605C]">
+          {winnerChar.name} the {winnerChar.species} reached Square {totalSquares} in{' '}
+          <span className="font-mono-num font-semibold text-[#1F2421]">
+            {winner.turnsTaken}
+          </span>{' '}
+          {winner.turnsTaken === 1 ? 'turn' : 'turns'}
+        </p>
+
+        <div className="mt-5 grid grid-cols-3 gap-2 rounded-xl bg-[#F0ECE2] p-3 text-center">
+          <div>
+            <div className="font-mono-num text-lg font-bold text-[#1F2421]">
+              {winner.turnsTaken}
+            </div>
+            <div className="text-xs text-[#616762]">Turns</div>
+          </div>
+          <div>
+            <div className="font-mono-num text-lg font-bold text-[#2F6B4F]">
+              {winner.laddersClimbed}
+            </div>
+            <div className="text-xs text-[#616762]">Ladders</div>
+          </div>
+          <div>
+            <div className="font-mono-num text-lg font-bold text-[#C84B31]">
+              {winner.snakesSlid}
+            </div>
+            <div className="text-xs text-[#616762]">
+              {gameMode === 'slides' ? 'Slides' : 'Snakes'}
+            </div>
+          </div>
+        </div>
+
+        <div className="mt-5 text-left">
+          <h3 className="text-xs font-semibold text-[#616762] mb-2">
+            Final Standings
+          </h3>
+          <div className="divide-y divide-[#E7E1D5] rounded-xl border border-[#E7E1D5] bg-[#FFFDF9]">
+            {standings.map((p, idx) => {
+              const rank = p.finishRank ?? idx + 1;
+              const isFirst = rank === 1;
+              const isLoser = rank === players.length;
+
+              return (
+                <div
+                  key={p.id}
+                  className="flex items-center justify-between px-3 py-2 text-sm"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span
+                      className={`font-mono-num text-xs font-bold w-8 shrink-0 ${
+                        isFirst
+                          ? 'text-[#9C6608]'
+                          : isLoser
+                            ? 'text-[#C84B31]'
+                            : 'text-[#2F6B4F]'
+                      }`}
+                    >
+                      {formatOrdinal(rank)}
+                    </span>
+                    <CharacterAvatar
+                      characterId={p.characterId}
+                      size={28}
+                      showCrown={isFirst}
+                    />
+                    <span className="font-medium text-[#1F2421] truncate">
+                      {p.name}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0 text-xs">
+                    <span
+                      className={`font-semibold ${
+                        isFirst
+                          ? 'text-[#9C6608]'
+                          : isLoser
+                            ? 'text-[#C84B31]'
+                            : 'text-[#2F6B4F]'
+                      }`}
+                    >
+                      {isFirst ? 'Winner' : isLoser ? 'Loser' : 'Finished'}
+                    </span>
+                    <span className="text-[#9CA09B]" aria-hidden="true">·</span>
+                    <span className="font-mono-num font-semibold text-[#5A605C]">
+                      Sq. {p.position}
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="mt-6 flex flex-col sm:flex-row gap-3">
+          <button
+            type="button"
+            onClick={onPlayAgain}
+            className="flex-1 min-h-[44px] px-4 py-2.5 rounded-xl bg-[#2F6B4F] text-white text-sm font-semibold flex items-center justify-center gap-2 hover:bg-[#275A42] transition-colors whitespace-nowrap cursor-pointer"
+          >
+            <RotateCcw className="w-4 h-4 shrink-0" />
+            <span>Play Again</span>
+          </button>
+          <button
+            type="button"
+            onClick={onChangePlayers}
+            className="flex-1 min-h-[44px] px-4 py-2.5 rounded-xl bg-[#EFECE3] text-[#1F2421] text-sm font-semibold flex items-center justify-center gap-2 hover:bg-[#E4DFD2] transition-colors whitespace-nowrap cursor-pointer"
+          >
+            <Users className="w-4 h-4 shrink-0" />
+            <span>Change Players</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

@@ -1,0 +1,88 @@
+import { CharacterDef, CharacterId } from '../types/game';
+
+export const CHARACTERS: CharacterDef[] = [
+  {
+    id: 'bunny',
+    name: 'Mochi',
+    species: 'Fluffy Bunny',
+    suggestedPlayerName: 'Mochi',
+    accentColor: '#D95D76',
+    bgTint: '#FCECEF',
+    ringColor: '#E57A90',
+    textColor: '#8E293E',
+  },
+  {
+    id: 'fox',
+    name: 'Pip',
+    species: 'Clever Fox',
+    suggestedPlayerName: 'Pip',
+    accentColor: '#D96B27',
+    bgTint: '#FDF1E8',
+    ringColor: '#EA8342',
+    textColor: '#8A3B0C',
+  },
+  {
+    id: 'frog',
+    name: 'Sprout',
+    species: 'Happy Frog',
+    suggestedPlayerName: 'Sprout',
+    accentColor: '#2E7D5B',
+    bgTint: '#E9F5EF',
+    ringColor: '#439973',
+    textColor: '#194E37',
+  },
+  {
+    id: 'duck',
+    name: 'Sunny',
+    species: 'Little Duck',
+    suggestedPlayerName: 'Sunny',
+    accentColor: '#C48A12',
+    bgTint: '#FCF5E1',
+    ringColor: '#DFA425',
+    textColor: '#754F05',
+  },
+  {
+    id: 'cat',
+    name: 'Nori',
+    species: 'Calico Cat',
+    suggestedPlayerName: 'Nori',
+    accentColor: '#3B6EA5',
+    bgTint: '#EAF2FA',
+    ringColor: '#5688BF',
+    textColor: '#1E436B',
+  },
+  {
+    id: 'bear',
+    name: 'Boba',
+    species: 'Honey Bear',
+    suggestedPlayerName: 'Boba',
+    accentColor: '#8C5A3C',
+    bgTint: '#F5EDE8',
+    ringColor: '#A67252',
+    textColor: '#573420',
+  },
+  {
+    id: 'owl',
+    name: 'Pippin',
+    species: 'Cozy Owl',
+    suggestedPlayerName: 'Pippin',
+    accentColor: '#6D549E',
+    bgTint: '#F1EDF8',
+    ringColor: '#876DB8',
+    textColor: '#412E66',
+  },
+  {
+    id: 'panda',
+    name: 'Pebble',
+    species: 'Bamboo Panda',
+    suggestedPlayerName: 'Pebble',
+    accentColor: '#3D5258',
+    bgTint: '#ECEFF0',
+    ringColor: '#5B747B',
+    textColor: '#243236',
+  },
+];
+
+export function getCharacterById(id: CharacterId): CharacterDef {
+  return CHARACTERS.find((c) => c.id === id) ?? CHARACTERS[0];
+}
