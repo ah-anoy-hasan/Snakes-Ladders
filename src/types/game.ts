@@ -37,6 +37,7 @@ export interface PlayerConfig {
   characterId: CharacterId;
   monopolyCharacterId: CharacterId;
   isBot: boolean;
+  ownerClientId?: string;
 }
 
 export interface Player extends PlayerConfig {
@@ -239,3 +240,55 @@ export interface MonopolyTradeOffer {
   requestJailCards: number;
 }
 
+export interface OnlineRoomSettings {
+  gameMode: GameMode;
+  totalSquares: number;
+  playerCount: number;
+  finishRule: FinishRule;
+  monopolyStartingCash: number;
+  monopolyFreeParkingPot: boolean;
+  ludoTokensPerPlayer: number;
+}
+
+export interface OnlineGameSnapshot {
+  players: Player[];
+  currentPlayerIndex: number;
+  diceValue: number;
+  secondDiceValue: number;
+  winnerId: string | null;
+  monopolyOwnership: Record<number, MonopolyOwnership>;
+  freeParkingPot: number;
+  monopolyPendingBuy: MonopolyPendingBuy | null;
+  monopolyAuction: MonopolyAuctionState | null;
+  monopolyCardBanner: MonopolyCardBanner | null;
+  ludoPendingRoll: number | null;
+  ludoSelectableTokens: number[];
+  consecutiveSixes: number;
+  consecutiveDoubles: number;
+  turnStatusText: string;
+}
+
+export interface OnlineRoomState {
+  roomId: string;
+  hostClientId: string;
+  seq: number;
+  phase: GamePhase;
+  settings: OnlineRoomSettings;
+  playerConfigs: PlayerConfig[];
+  connectedClientIds: string[];
+  takenCharacters: CharacterId[];
+  snapshot: OnlineGameSnapshot | null;
+}
+
+export type RoomGameEvent =
+  | { kind: 'ROLL_DICE'; playerId: string; d1: number; d2: number; cardIndex: number }
+  | { kind: 'LUDO_PICK_TOKEN'; playerId: string; tokenIndex: number }
+  | { kind: 'MONOPOLY_BUY'; playerId: string }
+  | { kind: 'MONOPOLY_PAY_BAIL'; playerId: string }
+  | { kind: 'MONOPOLY_USE_JAIL_CARD'; playerId: string }
+  | { kind: 'MONOPOLY_BUILD'; playerId: string; spaceIndex: number }
+  | { kind: 'MONOPOLY_SELL'; playerId: string; spaceIndex: number }
+  | { kind: 'MONOPOLY_TOGGLE_MORTGAGE'; playerId: string; spaceIndex: number }
+  | { kind: 'MONOPOLY_TRADE'; offer: MonopolyTradeOffer }
+  | { kind: 'AUCTION_BID'; playerId: string; amount: number }
+  | { kind: 'AUCTION_PASS'; playerId: string };

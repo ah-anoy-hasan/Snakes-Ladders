@@ -198,9 +198,9 @@ const StaticBoardDiceCanvas: React.FC<{
 
     const camera = new THREE.PerspectiveCamera(36, initW / initH, 0.1, 40);
     if (propsRef.current.isDual) {
-      camera.position.set(0, 4.75, 5.15);
+      camera.position.set(0, 4.25, 4.6);
     } else {
-      camera.position.set(0, 3.95, 4.3);
+      camera.position.set(0, 3.55, 3.85);
     }
     camera.lookAt(0, 0.14, 0.05);
     cameraRef.current = camera;
@@ -401,9 +401,9 @@ const StaticBoardDiceCanvas: React.FC<{
       scene.add(nextDice.root);
 
       if (isDual) {
-        camera.position.set(0, 4.75, 5.15);
+        camera.position.set(0, 4.25, 4.6);
       } else {
-        camera.position.set(0, 3.95, 4.3);
+        camera.position.set(0, 3.55, 3.85);
       }
       camera.lookAt(0, 0.14, 0.05);
     }
@@ -425,20 +425,20 @@ const StaticBoardDiceCanvas: React.FC<{
         title={disabled ? undefined : 'Click or press Space to roll'}
         className={`relative shrink-0 ${
           isDual
-            ? 'h-14 sm:h-24 px-2 sm:px-3 rounded-2xl gap-1.5 sm:gap-2.5'
-            : 'w-14 h-14 sm:w-24 sm:h-24 rounded-2xl'
+            ? 'h-16 sm:h-24 px-2 sm:px-3 rounded-xl sm:rounded-2xl gap-1.5 sm:gap-2.5'
+            : 'w-16 h-16 sm:w-24 sm:h-24 rounded-xl sm:rounded-2xl'
         } bg-[#FFFDF9] border-2 border-[#CFC5B4] shadow-[0_6px_0_#BFB39E,0_12px_24px_rgba(20,24,22,0.28)] flex items-center justify-center transition-transform duration-150 ${
           isRolling ? 'animate-dice-tumble' : ''
         } ${disabled ? 'opacity-75 cursor-not-allowed' : 'cursor-pointer'}`}
       >
         <DieFaceSvg
           val={value}
-          sizeClass={isDual ? 'w-9 h-9 sm:w-14 sm:h-14' : 'w-10 h-10 sm:w-16 sm:h-16'}
+          sizeClass={isDual ? 'w-10 h-10 sm:w-14 sm:h-14' : 'w-11 h-11 sm:w-16 sm:h-16'}
         />
         {isDual && (
           <DieFaceSvg
             val={secondValue ?? 1}
-            sizeClass="w-9 h-9 sm:w-14 sm:h-14"
+            sizeClass="w-10 h-10 sm:w-14 sm:h-14"
           />
         )}
       </button>
@@ -454,8 +454,8 @@ const StaticBoardDiceCanvas: React.FC<{
       title={disabled ? undefined : 'Click or press Space to roll'}
       className={`relative bg-transparent border-0 p-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2F6B4F] rounded-2xl transition-transform duration-150 ${
         isDual
-          ? 'w-[132px] h-[106px] sm:w-[236px] sm:h-[190px]'
-          : 'w-[106px] h-[106px] sm:w-[190px] sm:h-[190px]'
+          ? 'w-[168px] h-[136px] sm:w-[236px] sm:h-[190px]'
+          : 'w-[138px] h-[138px] sm:w-[190px] sm:h-[190px]'
       } ${
         disabled
           ? 'cursor-not-allowed'

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeftRight,
   BookOpen,
@@ -6,6 +6,7 @@ import {
   Check,
   Home,
   KeyRound,
+  Share2,
   Volume2,
   VolumeX,
   X,
@@ -15,6 +16,7 @@ import { CharacterAvatar } from './components/CharacterAvatar';
 import { Dice3D } from './components/Dice3D';
 import { MonopolyAuctionModal } from './components/MonopolyAuctionModal';
 import { MonopolyTradeModal } from './components/MonopolyTradeModal';
+import { OnlineInviteModal, OnlineJoinModal } from './components/OnlineModals';
 import { RulesModal } from './components/RulesModal';
 import { SetupScreen } from './components/SetupScreen';
 import { VictoryModal } from './components/VictoryModal';
@@ -41,7 +43,6 @@ import {
   getHouseSellOutcome,
   getMortgageTransferFee,
   getUnmortgageCost,
-  playerOwnsFullGroup,
 } from './data/monopoly';
 import {
   ActiveTraversal,
@@ -58,8 +59,12 @@ import {
   MonopolyPropEvent,
   MonopolyTradeOffer,
   MoveLogEntry,
+  OnlineGameSnapshot,
+  OnlineRoomSettings,
+  OnlineRoomState,
   Player,
   PlayerConfig,
+  RoomGameEvent,
 } from './types/game';
 import { sound } from './utils/sound';
 
@@ -103,6 +108,35 @@ function getNextUnfinishedIndex(list: Player[], fromIdx: number): number {
     if (!list[idx].finishRank && !list[idx].bankrupt) return idx;
   }
   return fromIdx;
+}
+
+function getOrCreateClientId(): string {
+  try {
+    const existing = window.sessionStorage.getItem('tabletop_client_id');
+    if (existing) return existing;
+    const generated =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `c_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 9)}`;
+    window.sessionStorage.setItem('tabletop_client_id', generated);
+    return generated;
+  } catch {
+    return `c_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 9)}`;
+  }
+}
+
+function setUrlRoomParam(roomId: string | null): void {
+  try {
+    const url = new URL(window.location.href);
+    if (roomId) {
+      url.searchParams.set('room', roomId);
+    } else {
+      url.searchParams.delete('room');
+    }
+    window.history.replaceState({}, '', url.toString());
+  } catch {
+    // Ignore history API restrictions
+  }
 }
 
 export default function App() {
@@ -156,6 +190,31 @@ export default function App() {
   const [monopolyNpcTask, setMonopolyNpcTask] = useState<MonopolyNpcTask | null>(null);
   const [monopolyPropEvents, setMonopolyPropEvents] = useState<MonopolyPropEvent[]>([]);
   const [activeMonopolyTx, setActiveMonopolyTx] = useState<MonopolyTransaction | null>(null);
+
+  // Online Multiplayer State
+  const [localClientId] = useState<string>(() => getOrCreateClientId());
+  const [isOnlineMode, setIsOnlineMode] = useState<boolean>(false);
+  const [onlineRoom, setOnlineRoom] = useState<OnlineRoomState | null>(null);
+  const [joiningRoomId, setJoiningRoomId] = useState<string | null>(null);
+  const [roomError, setRoomError] = useState<string | null>(null);
+  const [inviteModalOpen, setInviteModalOpen] = useState<boolean>(false);
+
+  const wsRef = useRef<WebSocket | null>(null);
+  const wsOutboxRef = useRef<unknown[]>([]);
+  const onlineRoomRef = useRef<OnlineRoomState | null>(null);
+  onlineRoomRef.current = onlineRoom;
+  const lastProcessedSeqRef = useRef<number>(0);
+  const pendingCheckpointSeqRef = useRef<number | null>(null);
+  const hydratedPlayingRoomRef = useRef<string | null>(null);
+  const isAnimatingRef = useRef<boolean>(false);
+  isAnimatingRef.current = isAnimatingTurn || isRolling;
+  const eventQueueRef = useRef<
+    Array<{ seq: number; controllerClientId: string; event: RoomGameEvent }>
+  >([]);
+  const processEventQueueRef = useRef<() => void>(() => {});
+  const applyRoomStateRef = useRef<(room: OnlineRoomState, fromCreate?: boolean) => void>(
+    () => {}
+  );
 
   const gameSessionRef = useRef<number>(0);
   const consecutiveSixesRef = useRef<number>(0);
@@ -228,6 +287,135 @@ export default function App() {
     []
   );
 
+  const sendWsPayload = useCallback((payload: unknown) => {
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify(payload));
+      return;
+    }
+    wsOutboxRef.current.push(payload);
+    if (ws && ws.readyState === WebSocket.CONNECTING) {
+      return;
+    }
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const socket = new WebSocket(`${proto}//${window.location.host}/ws`);
+    wsRef.current = socket;
+
+    socket.onopen = () => {
+      const queued = [...wsOutboxRef.current];
+      wsOutboxRef.current = [];
+      queued.forEach((item) => socket.send(JSON.stringify(item)));
+    };
+
+    socket.onmessage = (ev) => {
+      try {
+        const msg = JSON.parse(String(ev.data)) as Record<string, any>;
+        if (msg.type === 'ROOM_CREATED' && msg.room) {
+          applyRoomStateRef.current(msg.room as OnlineRoomState, true);
+        } else if (msg.type === 'ROOM_STATE' && msg.room) {
+          applyRoomStateRef.current(msg.room as OnlineRoomState, false);
+        } else if (msg.type === 'ROOM_EVENT' && msg.event) {
+          const seq = Number(msg.seq || 0);
+          if (seq <= lastProcessedSeqRef.current) return;
+          lastProcessedSeqRef.current = seq;
+          eventQueueRef.current.push({
+            seq,
+            controllerClientId: String(msg.controllerClientId || ''),
+            event: msg.event as RoomGameEvent,
+          });
+          processEventQueueRef.current();
+        } else if (msg.type === 'ROOM_ERROR') {
+          setRoomError(String(msg.message || 'Connection error'));
+        }
+      } catch {
+        // Ignore malformed messages
+      }
+    };
+
+    socket.onclose = () => {
+      if (wsRef.current === socket) {
+        wsRef.current = null;
+      }
+      const activeRoom = onlineRoomRef.current;
+      if (activeRoom) {
+        window.setTimeout(() => {
+          if (onlineRoomRef.current?.roomId === activeRoom.roomId) {
+            sendWsPayload({
+              type: 'JOIN_ROOM',
+              roomId: activeRoom.roomId,
+              clientId: localClientId,
+            });
+          }
+        }, 1400);
+      }
+    };
+  }, [localClientId]);
+
+  useEffect(() => {
+    return () => {
+      if (wsRef.current) {
+        wsRef.current.close();
+        wsRef.current = null;
+      }
+    };
+  }, []);
+
+  const currentSettingsObj = useMemo<OnlineRoomSettings>(
+    () => ({
+      gameMode,
+      totalSquares,
+      playerCount,
+      finishRule,
+      monopolyStartingCash,
+      monopolyFreeParkingPot,
+      ludoTokensPerPlayer,
+    }),
+    [
+      gameMode,
+      totalSquares,
+      playerCount,
+      finishRule,
+      monopolyStartingCash,
+      monopolyFreeParkingPot,
+      ludoTokensPerPlayer,
+    ]
+  );
+
+  const buildCurrentSnapshot = useCallback(
+    (): OnlineGameSnapshot => ({
+      players,
+      currentPlayerIndex,
+      diceValue,
+      secondDiceValue,
+      winnerId: winner?.id ?? null,
+      monopolyOwnership,
+      freeParkingPot,
+      monopolyPendingBuy,
+      monopolyAuction,
+      monopolyCardBanner,
+      ludoPendingRoll,
+      ludoSelectableTokens,
+      consecutiveSixes: consecutiveSixesRef.current,
+      consecutiveDoubles: consecutiveDoublesRef.current,
+      turnStatusText,
+    }),
+    [
+      players,
+      currentPlayerIndex,
+      diceValue,
+      secondDiceValue,
+      winner,
+      monopolyOwnership,
+      freeParkingPot,
+      monopolyPendingBuy,
+      monopolyAuction,
+      monopolyCardBanner,
+      ludoPendingRoll,
+      ludoSelectableTokens,
+      turnStatusText,
+    ]
+  );
+
   const toggleSound = () => {
     setSoundEnabled((prev) => {
       const next = !prev;
@@ -237,17 +425,73 @@ export default function App() {
     });
   };
 
+  const syncSetupSettingsOnline = useCallback(
+    (patch: Partial<OnlineRoomSettings>) => {
+      const room = onlineRoomRef.current;
+      if (!room || room.hostClientId !== localClientId) return;
+      sendWsPayload({
+        type: 'UPDATE_SETUP',
+        roomId: room.roomId,
+        clientId: localClientId,
+        settings: patch,
+      });
+    },
+    [localClientId, sendWsPayload]
+  );
+
   const handleChangeGameMode = (mode: GameMode) => {
     setGameMode(mode);
-    if (mode === 'ludo' && playerCount > 4) {
-      setPlayerCount(4);
+    const nextCount = mode === 'ludo' && playerCount > 4 ? 4 : playerCount;
+    if (nextCount !== playerCount) {
+      setPlayerCount(nextCount);
     }
+    syncSetupSettingsOnline({ gameMode: mode, playerCount: nextCount });
+  };
+
+  const handleChangeTotalSquares = (total: number) => {
+    setTotalSquares(total);
+    syncSetupSettingsOnline({ totalSquares: total });
+  };
+
+  const handleChangePlayerCount = (count: number) => {
+    setPlayerCount(count);
+    syncSetupSettingsOnline({ playerCount: count });
+  };
+
+  const handleChangeFinishRule = (rule: FinishRule) => {
+    setFinishRule(rule);
+    syncSetupSettingsOnline({ finishRule: rule });
+  };
+
+  const handleChangeMonopolyStartingCash = (cash: number) => {
+    setMonopolyStartingCash(cash);
+    syncSetupSettingsOnline({ monopolyStartingCash: cash });
+  };
+
+  const handleChangeMonopolyFreeParkingPot = (pot: boolean) => {
+    setMonopolyFreeParkingPot(pot);
+    syncSetupSettingsOnline({ monopolyFreeParkingPot: pot });
+  };
+
+  const handleChangeLudoTokensPerPlayer = (count: number) => {
+    setLudoTokensPerPlayer(count);
+    syncSetupSettingsOnline({ ludoTokensPerPlayer: count });
   };
 
   const handleUpdatePlayerName = (index: number, name: string) => {
     setPlayerConfigs((prev) =>
       prev.map((p, idx) => (idx === index ? { ...p, name } : p))
     );
+    const room = onlineRoomRef.current;
+    if (room) {
+      sendWsPayload({
+        type: 'UPDATE_SETUP',
+        roomId: room.roomId,
+        clientId: localClientId,
+        seatIndex: index,
+        name,
+      });
+    }
   };
 
   const handleSelectCharacter = (playerIndex: number, characterId: CharacterId) => {
@@ -266,12 +510,33 @@ export default function App() {
         return p;
       });
     });
+    const room = onlineRoomRef.current;
+    if (room) {
+      sendWsPayload({
+        type: 'UPDATE_SETUP',
+        roomId: room.roomId,
+        clientId: localClientId,
+        seatIndex: playerIndex,
+        characterId,
+      });
+    }
   };
 
   const handleToggleBot = (playerIndex: number) => {
+    const nextBot = !playerConfigs[playerIndex]?.isBot;
     setPlayerConfigs((prev) =>
       prev.map((p, idx) => (idx === playerIndex ? { ...p, isBot: !p.isBot } : p))
     );
+    const room = onlineRoomRef.current;
+    if (room) {
+      sendWsPayload({
+        type: 'UPDATE_SETUP',
+        roomId: room.roomId,
+        clientId: localClientId,
+        seatIndex: playerIndex,
+        isBot: nextBot,
+      });
+    }
   };
 
   const handleUseCharacterNames = () => {
@@ -373,8 +638,7 @@ export default function App() {
     ]
   );
 
-  const handleBackToSetup = () => {
-    sound.playClick();
+  const resetLocalMatchUi = useCallback(() => {
     gameSessionRef.current += 1;
     setIsRolling(false);
     setIsAnimatingTurn(false);
@@ -393,6 +657,46 @@ export default function App() {
     setLudoSelectableTokens([]);
     setWinner(null);
     setPhase('SETUP');
+  }, [clearMonopolyTx]);
+
+  const leaveOnlineRoom = useCallback(() => {
+    const active = onlineRoomRef.current;
+    if (active) {
+      sendWsPayload({ type: 'LEAVE_ROOM', roomId: active.roomId });
+    }
+    setOnlineRoom(null);
+    setIsOnlineMode(false);
+    setJoiningRoomId(null);
+    setRoomError(null);
+    setInviteModalOpen(false);
+    hydratedPlayingRoomRef.current = null;
+    lastProcessedSeqRef.current = 0;
+    pendingCheckpointSeqRef.current = null;
+    eventQueueRef.current = [];
+    setUrlRoomParam(null);
+    setPlayerConfigs((prev) =>
+      prev.map((cfg) => ({ ...cfg, ownerClientId: undefined }))
+    );
+    resetLocalMatchUi();
+  }, [resetLocalMatchUi, sendWsPayload]);
+
+  const handleBackToSetup = () => {
+    sound.playClick();
+    const room = onlineRoomRef.current;
+    if (room) {
+      if (room.hostClientId === localClientId) {
+        hydratedPlayingRoomRef.current = null;
+        sendWsPayload({
+          type: 'BACK_TO_SETUP',
+          roomId: room.roomId,
+          clientId: localClientId,
+        });
+      } else {
+        leaveOnlineRoom();
+      }
+      return;
+    }
+    resetLocalMatchUi();
   };
 
   // =========================================================================
@@ -431,7 +735,7 @@ export default function App() {
     });
   };
 
-  const executeSnakesTurn = useCallback(async () => {
+  const executeSnakesTurn = useCallback(async (forcedRoll?: number) => {
     if (phase !== 'PLAYING' || isRolling || isAnimatingTurn || winner) return;
     const activePlayer = players[currentPlayerIndex];
     if (!activePlayer) return;
@@ -451,7 +755,7 @@ export default function App() {
     }
 
     if (gameSessionRef.current !== sessionId) return;
-    const roll = Math.floor(Math.random() * 6) + 1;
+    const roll = forcedRoll ?? Math.floor(Math.random() * 6) + 1;
     setDiceValue(roll);
     setIsRolling(false);
     sound.playDiceLand(roll);
@@ -922,14 +1226,17 @@ export default function App() {
   );
 
   const concludeMonopolyAuction = useCallback(
-    (
+    async (
       finalState: MonopolyAuctionState,
       currentPlayers: Player[],
       currentOwnership: Record<number, MonopolyOwnership>
     ) => {
+      const sessionId = gameSessionRef.current;
       const sp = MONOPOLY_SPACES[finalState.spaceIndex];
       let nextPlayers = currentPlayers;
       let nextOwnership = currentOwnership;
+
+      setMonopolyAuction(null);
 
       if (finalState.highestBidderId && finalState.currentBid > 0 && sp) {
         const winnerBuyer = currentPlayers.find(
@@ -937,18 +1244,17 @@ export default function App() {
         );
         if (winnerBuyer) {
           const wChar = getCharacterById(winnerBuyer.characterId);
+          setIsAnimatingTurn(true);
           sound.playCash();
-          triggerMonopolyNpc('banker', finalState.spaceIndex, 'buy');
-          triggerMonopolyProp({
-            kind: 'deed_card',
-            fromType: 'bank',
-            toType: 'player',
-            toPlayerId: winnerBuyer.id,
-            accentColor: sp.colorGroup
-              ? MONOPOLY_GROUP_COLORS[sp.colorGroup]
-              : '#2F6B4F',
-            labelText: sp.shortName,
-          });
+
+          // Banker walks directly to the highest bidder to collect cash & hand over the deed
+          triggerMonopolyNpc(
+            'banker',
+            winnerBuyer.position,
+            'buy',
+            `$${finalState.currentBid}`,
+            winnerBuyer.id
+          );
           triggerMonopolyProp({
             kind: 'cash',
             fromType: 'player',
@@ -956,6 +1262,7 @@ export default function App() {
             toType: 'bank',
             labelText: `$${finalState.currentBid}`,
           });
+
           nextPlayers = currentPlayers.map((p) =>
             p.id === winnerBuyer.id
               ? { ...p, cash: p.cash - finalState.currentBid }
@@ -977,7 +1284,7 @@ export default function App() {
             false
           );
           setTurnStatusText(
-            `${winnerBuyer.name} won ${sp.name} at auction for $${finalState.currentBid}!`
+            `Banker collecting $${finalState.currentBid} & handing ${sp.name} deed to ${winnerBuyer.name}...`
           );
           setMoveLog((prev) => [
             {
@@ -994,13 +1301,29 @@ export default function App() {
             },
             ...prev.slice(0, 8),
           ]);
+
+          await sleep(360);
+          if (gameSessionRef.current !== sessionId) return;
+
+          triggerMonopolyProp({
+            kind: 'deed_card',
+            fromType: 'bank',
+            toType: 'player',
+            toPlayerId: winnerBuyer.id,
+            accentColor: sp.colorGroup
+              ? MONOPOLY_GROUP_COLORS[sp.colorGroup]
+              : '#2F6B4F',
+            labelText: sp.shortName,
+          });
+
+          await sleep(950);
+          if (gameSessionRef.current !== sessionId) return;
         }
       } else if (sp) {
         pushMonopolyTx(`No bids for ${sp.shortName}`, 'Unsold', false);
         setTurnStatusText(`No bids placed for ${sp.name} — returned to Bank`);
       }
 
-      setMonopolyAuction(null);
       finishMonopolyTurn(
         nextPlayers,
         nextOwnership,
@@ -1110,7 +1433,8 @@ export default function App() {
     spaceIndex: number,
     diceSum: number,
     wasDoubles: boolean,
-    doublesCount: number
+    doublesCount: number,
+    forcedCardIndex?: number
   ) => {
     let currPlayers = playerList;
     let currOwnership = ownershipMap;
@@ -1237,7 +1561,10 @@ export default function App() {
     if (space.kind === 'chance' || space.kind === 'chest') {
       const deck: MonopolyCardDef[] =
         space.kind === 'chance' ? CHANCE_CARDS : COMMUNITY_CHEST_CARDS;
-      const card = deck[Math.floor(Math.random() * deck.length)];
+      const card =
+        forcedCardIndex !== undefined
+          ? deck[forcedCardIndex % deck.length]
+          : deck[Math.floor(Math.random() * deck.length)];
       sound.playCardFlip();
       triggerMonopolyProp({
         kind: space.kind === 'chance' ? 'chance_card' : 'chest_card',
@@ -1481,7 +1808,8 @@ export default function App() {
         dest,
         diceSum,
         wasDoubles,
-        doublesCount
+        doublesCount,
+        forcedCardIndex
       );
       return;
     }
@@ -1630,7 +1958,11 @@ export default function App() {
     finishMonopolyTurn(currPlayers, currOwnership, wasDoubles, doublesCount, false, actingIdx);
   };
 
-  const executeMonopolyRoll = useCallback(async () => {
+  const executeMonopolyRoll = useCallback(async (
+    forcedD1?: number,
+    forcedD2?: number,
+    forcedCardIndex?: number
+  ) => {
     if (
       phase !== 'PLAYING' ||
       isRolling ||
@@ -1748,8 +2080,8 @@ export default function App() {
     }
 
     if (gameSessionRef.current !== sessionId) return;
-    const d1 = Math.floor(Math.random() * 6) + 1;
-    const d2 = Math.floor(Math.random() * 6) + 1;
+    const d1 = forcedD1 ?? Math.floor(Math.random() * 6) + 1;
+    const d2 = forcedD2 ?? Math.floor(Math.random() * 6) + 1;
     const total = d1 + d2;
     const isDoubles = d1 === d2;
     setDiceValue(d1);
@@ -1872,7 +2204,8 @@ export default function App() {
       pos,
       total,
       !activeSnapshot.inJail && isDoubles,
-      nextDoublesCount
+      nextDoublesCount,
+      forcedCardIndex
     );
   }, [
     phase,
@@ -2485,7 +2818,7 @@ export default function App() {
     return bestToken;
   };
 
-  const executeLudoRoll = useCallback(async () => {
+  const executeLudoRoll = useCallback(async (forcedRoll?: number) => {
     if (
       phase !== 'PLAYING' ||
       isRolling ||
@@ -2511,7 +2844,7 @@ export default function App() {
     }
 
     if (gameSessionRef.current !== sessionId) return;
-    const roll = Math.floor(Math.random() * 6) + 1;
+    const roll = forcedRoll ?? Math.floor(Math.random() * 6) + 1;
     setDiceValue(roll);
     setIsRolling(false);
     sound.playDiceLand(roll);
@@ -2595,8 +2928,30 @@ export default function App() {
     executeLudoTokenMove,
   ]);
 
-  // Unified Roll Dispatcher
+  const sendGameIntent = useCallback(
+    (intent: Record<string, unknown>) => {
+      const room = onlineRoomRef.current;
+      if (!room) return;
+      sendWsPayload({
+        type: 'GAME_INTENT',
+        roomId: room.roomId,
+        clientId: localClientId,
+        intent,
+      });
+    },
+    [localClientId, sendWsPayload]
+  );
+
+  // Unified Roll Dispatcher (Online routes through server RNG; Local runs directly)
   const executeRoll = useCallback(() => {
+    if (onlineRoomRef.current) {
+      if (isRolling || isAnimatingTurn || winner || monopolyAuction || monopolyTradeOpen) {
+        return;
+      }
+      if (gameMode === 'ludo' && ludoPendingRoll !== null) return;
+      sendGameIntent({ kind: 'ROLL_DICE' });
+      return;
+    }
     if (gameMode === 'monopoly') {
       executeMonopolyRoll();
     } else if (gameMode === 'ludo') {
@@ -2604,9 +2959,454 @@ export default function App() {
     } else {
       executeSnakesTurn();
     }
-  }, [gameMode, executeMonopolyRoll, executeLudoRoll, executeSnakesTurn]);
+  }, [
+    gameMode,
+    isRolling,
+    isAnimatingTurn,
+    winner,
+    monopolyAuction,
+    monopolyTradeOpen,
+    ludoPendingRoll,
+    sendGameIntent,
+    executeMonopolyRoll,
+    executeLudoRoll,
+    executeSnakesTurn,
+  ]);
 
-  // Bot automatic turn trigger across all games
+  const dispatchLudoTokenPick = useCallback(
+    (tokenIndex: number) => {
+      if (onlineRoomRef.current) {
+        sendGameIntent({ kind: 'LUDO_PICK_TOKEN', tokenIndex });
+        return;
+      }
+      executeLudoTokenMove(tokenIndex);
+    },
+    [sendGameIntent, executeLudoTokenMove]
+  );
+
+  const dispatchMonopolyBuy = useCallback(() => {
+    if (onlineRoomRef.current) {
+      sendGameIntent({ kind: 'MONOPOLY_BUY' });
+      return;
+    }
+    handleMonopolyBuy();
+  }, [sendGameIntent, handleMonopolyBuy]);
+
+  const dispatchMonopolyPayBail = useCallback(() => {
+    if (onlineRoomRef.current) {
+      sendGameIntent({ kind: 'MONOPOLY_PAY_BAIL' });
+      return;
+    }
+    handleMonopolyPayBail();
+  }, [sendGameIntent, handleMonopolyPayBail]);
+
+  const dispatchMonopolyUseJailCard = useCallback(() => {
+    if (onlineRoomRef.current) {
+      sendGameIntent({ kind: 'MONOPOLY_USE_JAIL_CARD' });
+      return;
+    }
+    handleMonopolyUseJailCard();
+  }, [sendGameIntent, handleMonopolyUseJailCard]);
+
+  const dispatchMonopolyBuildHouse = useCallback(
+    (spaceIndex: number) => {
+      if (onlineRoomRef.current) {
+        sendGameIntent({ kind: 'MONOPOLY_BUILD', spaceIndex });
+        return;
+      }
+      handleMonopolyBuildHouse(spaceIndex);
+    },
+    [sendGameIntent, handleMonopolyBuildHouse]
+  );
+
+  const dispatchMonopolySellHouse = useCallback(
+    (spaceIndex: number) => {
+      if (onlineRoomRef.current) {
+        sendGameIntent({ kind: 'MONOPOLY_SELL', spaceIndex });
+        return;
+      }
+      handleMonopolySellHouse(spaceIndex);
+    },
+    [sendGameIntent, handleMonopolySellHouse]
+  );
+
+  const dispatchMonopolyToggleMortgage = useCallback(
+    (spaceIndex: number) => {
+      if (onlineRoomRef.current) {
+        sendGameIntent({ kind: 'MONOPOLY_TOGGLE_MORTGAGE', spaceIndex });
+        return;
+      }
+      handleMonopolyToggleMortgage(spaceIndex);
+    },
+    [sendGameIntent, handleMonopolyToggleMortgage]
+  );
+
+  const dispatchMonopolyAcceptTrade = useCallback(
+    (offer: MonopolyTradeOffer) => {
+      if (onlineRoomRef.current) {
+        setMonopolyTradeOpen(false);
+        sendGameIntent({ kind: 'MONOPOLY_TRADE', offer });
+        return;
+      }
+      handleMonopolyAcceptTrade(offer);
+    },
+    [sendGameIntent, handleMonopolyAcceptTrade]
+  );
+
+  const dispatchMonopolyAuctionBid = useCallback(
+    (playerId: string, amount: number) => {
+      if (onlineRoomRef.current) {
+        sendGameIntent({ kind: 'AUCTION_BID', playerId, amount });
+        return;
+      }
+      handleMonopolyAuctionBid(playerId, amount);
+    },
+    [sendGameIntent, handleMonopolyAuctionBid]
+  );
+
+  const dispatchMonopolyAuctionPass = useCallback(
+    (playerId: string) => {
+      if (onlineRoomRef.current) {
+        sendGameIntent({ kind: 'AUCTION_PASS', playerId });
+        return;
+      }
+      handleMonopolyAuctionPass(playerId);
+    },
+    [sendGameIntent, handleMonopolyAuctionPass]
+  );
+
+  // Process incoming online ROOM_EVENTs deterministically in seq order
+  const runQueuedRoomEvent = useCallback(() => {
+    if (isAnimatingRef.current) return;
+    const nextItem = eventQueueRef.current.shift();
+    if (!nextItem) return;
+
+    const { seq, controllerClientId, event } = nextItem;
+    if (controllerClientId === localClientId) {
+      pendingCheckpointSeqRef.current = seq;
+    }
+
+    if (event.kind === 'ROLL_DICE') {
+      if (gameMode === 'monopoly') {
+        void executeMonopolyRoll(event.d1, event.d2, event.cardIndex);
+      } else if (gameMode === 'ludo') {
+        void executeLudoRoll(event.d1);
+      } else {
+        void executeSnakesTurn(event.d1);
+      }
+      return;
+    }
+    if (event.kind === 'LUDO_PICK_TOKEN') {
+      void executeLudoTokenMove(event.tokenIndex);
+    } else if (event.kind === 'MONOPOLY_BUY') {
+      handleMonopolyBuy();
+    } else if (event.kind === 'MONOPOLY_PAY_BAIL') {
+      handleMonopolyPayBail();
+    } else if (event.kind === 'MONOPOLY_USE_JAIL_CARD') {
+      handleMonopolyUseJailCard();
+    } else if (event.kind === 'MONOPOLY_BUILD') {
+      handleMonopolyBuildHouse(event.spaceIndex);
+    } else if (event.kind === 'MONOPOLY_SELL') {
+      handleMonopolySellHouse(event.spaceIndex);
+    } else if (event.kind === 'MONOPOLY_TOGGLE_MORTGAGE') {
+      handleMonopolyToggleMortgage(event.spaceIndex);
+    } else if (event.kind === 'MONOPOLY_TRADE') {
+      handleMonopolyAcceptTrade(event.offer);
+    } else if (event.kind === 'AUCTION_BID') {
+      handleMonopolyAuctionBid(event.playerId, event.amount);
+    } else if (event.kind === 'AUCTION_PASS') {
+      handleMonopolyAuctionPass(event.playerId);
+    }
+  }, [
+    localClientId,
+    gameMode,
+    executeMonopolyRoll,
+    executeLudoRoll,
+    executeSnakesTurn,
+    executeLudoTokenMove,
+    handleMonopolyBuy,
+    handleMonopolyPayBail,
+    handleMonopolyUseJailCard,
+    handleMonopolyBuildHouse,
+    handleMonopolySellHouse,
+    handleMonopolyToggleMortgage,
+    handleMonopolyAcceptTrade,
+    handleMonopolyAuctionBid,
+    handleMonopolyAuctionPass,
+  ]);
+
+  processEventQueueRef.current = runQueuedRoomEvent;
+
+  // Upload STATE_CHECKPOINT once animations settle, and drain any next queued event
+  useEffect(() => {
+    if (isAnimatingTurn || isRolling) return;
+    if (pendingCheckpointSeqRef.current !== null && onlineRoom) {
+      const seqToReport = pendingCheckpointSeqRef.current;
+      pendingCheckpointSeqRef.current = null;
+      sendWsPayload({
+        type: 'STATE_CHECKPOINT',
+        roomId: onlineRoom.roomId,
+        clientId: localClientId,
+        seq: seqToReport,
+        snapshot: buildCurrentSnapshot(),
+      });
+    }
+    if (eventQueueRef.current.length > 0) {
+      runQueuedRoomEvent();
+    }
+  }, [
+    isAnimatingTurn,
+    isRolling,
+    onlineRoom,
+    localClientId,
+    phase,
+    players,
+    currentPlayerIndex,
+    monopolyOwnership,
+    freeParkingPot,
+    monopolyPendingBuy,
+    monopolyAuction,
+    ludoPendingRoll,
+    ludoSelectableTokens,
+    winner,
+    buildCurrentSnapshot,
+    sendWsPayload,
+    runQueuedRoomEvent,
+  ]);
+
+  // Apply ROOM_STATE updates from server (lobby sync, mid-game joiners, reconnect)
+  const applyIncomingRoomState = useCallback(
+    (room: OnlineRoomState, fromCreate: boolean = false) => {
+      setOnlineRoom(room);
+      setIsOnlineMode(true);
+      setJoiningRoomId(null);
+      setRoomError(null);
+      setUrlRoomParam(room.roomId);
+
+      setGameMode(room.settings.gameMode);
+      setTotalSquares(room.settings.totalSquares);
+      setPlayerCount(room.settings.playerCount);
+      setFinishRule(room.settings.finishRule);
+      setMonopolyStartingCash(room.settings.monopolyStartingCash);
+      setMonopolyFreeParkingPot(room.settings.monopolyFreeParkingPot);
+      setLudoTokensPerPlayer(room.settings.ludoTokensPerPlayer);
+      setPlayerConfigs(room.playerConfigs);
+
+      if (fromCreate && phase !== 'SETUP') {
+        // Host just promoted an already-running match to online: keep live board state intact!
+        lastProcessedSeqRef.current = room.seq;
+        hydratedPlayingRoomRef.current = room.roomId;
+        return;
+      }
+
+      if (room.phase === 'SETUP') {
+        if (phase !== 'SETUP') {
+          hydratedPlayingRoomRef.current = null;
+          lastProcessedSeqRef.current = room.seq;
+          resetLocalMatchUi();
+        }
+        return;
+      }
+
+      if (room.snapshot) {
+        const snap = room.snapshot;
+        const isFirstHydration = hydratedPlayingRoomRef.current !== room.roomId;
+        const rosterChanged = snap.players.length !== players.length;
+
+        if (isFirstHydration || (!isAnimatingRef.current && room.seq > lastProcessedSeqRef.current)) {
+          lastProcessedSeqRef.current = room.seq;
+          hydratedPlayingRoomRef.current = room.roomId;
+          consecutiveSixesRef.current = snap.consecutiveSixes;
+          consecutiveDoublesRef.current = snap.consecutiveDoubles;
+          setPlayers(snap.players);
+          setCurrentPlayerIndex(snap.currentPlayerIndex);
+          setDiceValue(snap.diceValue);
+          setSecondDiceValue(snap.secondDiceValue);
+          setMonopolyOwnership(snap.monopolyOwnership);
+          setFreeParkingPot(snap.freeParkingPot);
+          setMonopolyPendingBuy(snap.monopolyPendingBuy);
+          setMonopolyAuction(snap.monopolyAuction);
+          setMonopolyCardBanner(snap.monopolyCardBanner);
+          setLudoPendingRoll(snap.ludoPendingRoll);
+          setLudoSelectableTokens(snap.ludoSelectableTokens);
+          setTurnStatusText(snap.turnStatusText);
+          setIsRolling(false);
+          setIsAnimatingTurn(false);
+          setActiveTraversal(null);
+          setHighlightedConnectionId(null);
+
+          if (snap.winnerId) {
+            const champ = snap.players.find((p) => p.id === snap.winnerId) ?? snap.players[0];
+            setWinner(champ);
+            setPhase('GAME_OVER');
+          } else {
+            setWinner(null);
+            setPhase('PLAYING');
+          }
+
+          if (isFirstHydration) {
+            setCameraPreset('overview');
+            setCameraRecenterTick((t) => t + 1);
+            sound.playGameStart();
+          }
+        } else if (rosterChanged) {
+          setPlayers(snap.players);
+        } else {
+          // Always sync player ownership / names / characters if someone joined mid-animation
+          setPlayers((prev) =>
+            prev.map((localP) => {
+              const remoteP = snap.players.find((rp) => rp.id === localP.id);
+              if (!remoteP) return localP;
+              return {
+                ...localP,
+                name: remoteP.name,
+                characterId: remoteP.characterId,
+                monopolyCharacterId: remoteP.monopolyCharacterId,
+                isBot: remoteP.isBot,
+                ownerClientId: remoteP.ownerClientId,
+              };
+            })
+          );
+        }
+      }
+    },
+    [phase, players.length, resetLocalMatchUi]
+  );
+
+  applyRoomStateRef.current = applyIncomingRoomState;
+
+  // Auto-join ?room=XXXXXX on initial load
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('room')?.trim().toUpperCase();
+    if (code) {
+      setJoiningRoomId(code);
+      sendWsPayload({
+        type: 'JOIN_ROOM',
+        roomId: code,
+        clientId: localClientId,
+      });
+    }
+  }, [localClientId, sendWsPayload]);
+
+  const handleToggleOnlineMode = useCallback(
+    (enableOnline: boolean) => {
+      if (!enableOnline) {
+        leaveOnlineRoom();
+        return;
+      }
+      setIsOnlineMode(true);
+      if (onlineRoomRef.current) return;
+      const seededConfigs = playerConfigs.map((cfg, idx) =>
+        idx === 0 && !cfg.isBot ? { ...cfg, ownerClientId: localClientId } : cfg
+      );
+      setPlayerConfigs(seededConfigs);
+      sendWsPayload({
+        type: 'CREATE_ROOM',
+        clientId: localClientId,
+        phase: 'SETUP',
+        settings: currentSettingsObj,
+        playerConfigs: seededConfigs,
+        snapshot: null,
+      });
+    },
+    [
+      leaveOnlineRoom,
+      playerConfigs,
+      localClientId,
+      sendWsPayload,
+      currentSettingsObj,
+    ]
+  );
+
+  const handleJoinRoomCode = useCallback(
+    (roomId: string) => {
+      const code = roomId.trim().toUpperCase();
+      if (!code) return;
+      setRoomError(null);
+      setJoiningRoomId(code);
+      hydratedPlayingRoomRef.current = null;
+      lastProcessedSeqRef.current = 0;
+      sendWsPayload({
+        type: 'JOIN_ROOM',
+        roomId: code,
+        clientId: localClientId,
+      });
+    },
+    [localClientId, sendWsPayload]
+  );
+
+  const handleClaimOnlineSeat = useCallback(
+    (name: string, characterId: CharacterId) => {
+      const room = onlineRoomRef.current;
+      if (!room) return;
+      sendWsPayload({
+        type: 'CLAIM_SEAT',
+        roomId: room.roomId,
+        clientId: localClientId,
+        name,
+        characterId,
+      });
+    },
+    [localClientId, sendWsPayload]
+  );
+
+  const handleOpenOrPromoteInvite = useCallback(() => {
+    sound.playClick();
+    if (onlineRoomRef.current) {
+      setInviteModalOpen(true);
+      return;
+    }
+    const seededConfigs = playerConfigs.map((cfg, idx) =>
+      idx === 0 && !cfg.isBot ? { ...cfg, ownerClientId: localClientId } : cfg
+    );
+    const snap = buildCurrentSnapshot();
+    const promotedSnap: OnlineGameSnapshot = {
+      ...snap,
+      players: snap.players.map((p, idx) => ({
+        ...p,
+        ownerClientId: p.ownerClientId ?? (idx === 0 && !p.isBot ? localClientId : undefined),
+      })),
+    };
+    setPlayerConfigs(seededConfigs);
+    setPlayers(promotedSnap.players);
+    setIsOnlineMode(true);
+    setInviteModalOpen(true);
+    sendWsPayload({
+      type: 'CREATE_ROOM',
+      clientId: localClientId,
+      phase,
+      settings: currentSettingsObj,
+      playerConfigs: seededConfigs,
+      snapshot: promotedSnap,
+    });
+  }, [
+    playerConfigs,
+    localClientId,
+    buildCurrentSnapshot,
+    phase,
+    currentSettingsObj,
+    sendWsPayload,
+  ]);
+
+  const handleStartOrOnlineStart = useCallback(() => {
+    const room = onlineRoomRef.current;
+    if (room) {
+      if (room.hostClientId !== localClientId) return;
+      hydratedPlayingRoomRef.current = null;
+      sendWsPayload({
+        type: 'START_GAME',
+        roomId: room.roomId,
+        clientId: localClientId,
+      });
+      return;
+    }
+    startNewGame();
+  }, [localClientId, sendWsPayload, startNewGame]);
+
+  const isOnlineHost = !onlineRoom || onlineRoom.hostClientId === localClientId;
+
+  // Bot automatic turn trigger across all games (only Host runs bots in Online mode)
   useEffect(() => {
     if (
       phase !== 'PLAYING' ||
@@ -2620,6 +3420,7 @@ export default function App() {
     ) {
       return;
     }
+    if (onlineRoom && !isOnlineHost) return;
     const active = players[currentPlayerIndex];
     if (active?.isBot && !active.finishRank && !active.bankrupt) {
       const timer = setTimeout(() => {
@@ -2636,20 +3437,22 @@ export default function App() {
     monopolyAuction,
     monopolyTradeOpen,
     ludoPendingRoll,
+    onlineRoom,
+    isOnlineHost,
     players,
     currentPlayerIndex,
     executeRoll,
   ]);
 
-  // Reliable Spacebar capture handler so Space rolls the dice
+  // Reliable Spacebar capture handler: rolls the dice, or triggers Pass during an Auction
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (
         phase !== 'PLAYING' ||
         rulesOpen ||
         leaveConfirmOpen ||
-        Boolean(monopolyAuction) ||
-        monopolyTradeOpen
+        monopolyTradeOpen ||
+        inviteModalOpen
       ) {
         return;
       }
@@ -2659,11 +3462,38 @@ export default function App() {
       if (e.code === 'Space') {
         e.preventDefault();
         e.stopPropagation();
-        if (e.repeat || winner || ludoPendingRoll !== null) {
+        if (e.repeat || winner) return;
+
+        if (monopolyAuction) {
+          const turnBidder = players.find(
+            (p) => p.id === monopolyAuction.turnBidderId
+          );
+          const canControlBidder = Boolean(
+            turnBidder &&
+              !turnBidder.isBot &&
+              (!onlineRoom ||
+                !turnBidder.ownerClientId ||
+                turnBidder.ownerClientId === localClientId)
+          );
+          if (canControlBidder && turnBidder) {
+            sound.playClick();
+            dispatchMonopolyAuctionPass(turnBidder.id);
+          }
+          return;
+        }
+
+        if (ludoPendingRoll !== null) {
           return;
         }
         const active = players[currentPlayerIndex];
-        if (active && !active.isBot && !isAnimatingTurn && !isRolling) {
+        const canControlActive = Boolean(
+          active &&
+            !active.isBot &&
+            (!onlineRoom ||
+              !active.ownerClientId ||
+              active.ownerClientId === localClientId)
+        );
+        if (canControlActive && !isAnimatingTurn && !isRolling) {
           executeRoll();
         }
       }
@@ -2676,17 +3506,36 @@ export default function App() {
     leaveConfirmOpen,
     monopolyAuction,
     monopolyTradeOpen,
+    inviteModalOpen,
     winner,
     ludoPendingRoll,
+    onlineRoom,
+    localClientId,
     players,
     currentPlayerIndex,
     isAnimatingTurn,
     isRolling,
     executeRoll,
+    dispatchMonopolyAuctionPass,
   ]);
 
   const activePlayer = players[currentPlayerIndex];
   const activeChar = activePlayer ? getCharacterById(activePlayer.characterId) : CHARACTERS[0];
+  const canControlActivePlayer = Boolean(
+    activePlayer &&
+      !activePlayer.isBot &&
+      (!onlineRoom ||
+        !activePlayer.ownerClientId ||
+        activePlayer.ownerClientId === localClientId)
+  );
+  const needsSeatClaim = Boolean(
+    onlineRoom &&
+      (onlineRoom.phase === 'SETUP'
+        ? !onlineRoom.playerConfigs
+            .slice(0, onlineRoom.settings.playerCount)
+            .some((p) => p.ownerClientId === localClientId)
+        : !onlineRoom.snapshot?.players.some((p) => p.ownerClientId === localClientId))
+  );
   void moveLog;
   void turnStatusText;
 
@@ -2704,7 +3553,7 @@ export default function App() {
   const canOpenMonopolyTrade =
     gameMode === 'monopoly' &&
     Boolean(activePlayer) &&
-    !activePlayer?.isBot &&
+    canControlActivePlayer &&
     !isAnimatingTurn &&
     !monopolyPendingBuy &&
     !monopolyAuction &&
@@ -2715,7 +3564,7 @@ export default function App() {
   const monopolyActionSuggestions =
     gameMode === 'monopoly' &&
     activePlayer &&
-    !activePlayer.isBot &&
+    canControlActivePlayer &&
     !isAnimatingTurn &&
     !monopolyPendingBuy &&
     !monopolyAuction &&
@@ -2747,7 +3596,7 @@ export default function App() {
               colorGroup: sp.colorGroup,
               kind: 'build',
               label: `${own.houses === 4 ? '+Hotel' : '+House'} $${sp.houseCost}`,
-              onRun: () => handleMonopolyBuildHouse(sp.index),
+              onRun: () => dispatchMonopolyBuildHouse(sp.index),
             });
           }
           if (canSellHouseOnSpace(activePlayer.id, sp.index, monopolyOwnership)) {
@@ -2759,7 +3608,7 @@ export default function App() {
               colorGroup: sp.colorGroup,
               kind: 'sell',
               label: sellInfo.label,
-              onRun: () => handleMonopolySellHouse(sp.index),
+              onRun: () => dispatchMonopolySellHouse(sp.index),
             });
           }
           if (own.houses === 0 && sp.mortgageValue) {
@@ -2773,7 +3622,7 @@ export default function App() {
                   colorGroup: sp.colorGroup,
                   kind: 'unmortgage',
                   label: `Unmort. -$${redeemCost}`,
-                  onRun: () => handleMonopolyToggleMortgage(sp.index),
+                  onRun: () => dispatchMonopolyToggleMortgage(sp.index),
                 });
               }
             } else if (canMortgageSpace(activePlayer.id, sp.index, monopolyOwnership)) {
@@ -2784,7 +3633,7 @@ export default function App() {
                 colorGroup: sp.colorGroup,
                 kind: 'mortgage',
                 label: `Mortgage +$${sp.mortgageValue}`,
-                onRun: () => handleMonopolyToggleMortgage(sp.index),
+                onRun: () => dispatchMonopolyToggleMortgage(sp.index),
               });
             }
           }
@@ -2795,7 +3644,7 @@ export default function App() {
   const showMonopolySuggestionsPanel =
     gameMode === 'monopoly' &&
     activePlayer &&
-    !activePlayer.isBot &&
+    canControlActivePlayer &&
     !isAnimatingTurn &&
     !monopolyPendingBuy &&
     !monopolyAuction &&
@@ -2805,7 +3654,7 @@ export default function App() {
   const renderMonopolyManageWidget = (isMobileDock: boolean) => {
     if (gameMode !== 'monopoly' || !activePlayer) return null;
     if (
-      activePlayer.isBot ||
+      !canControlActivePlayer ||
       isAnimatingTurn ||
       monopolyPendingBuy ||
       monopolyAuction ||
@@ -2818,18 +3667,18 @@ export default function App() {
       return (
         <div
           className={`${
-            isMobileDock ? 'w-full max-w-[232px]' : 'w-[252px]'
-          } rounded-2xl bg-[#FFFDF9] border-2 border-[#CFC5B4] p-2.5 shadow-lg pointer-events-auto`}
+            isMobileDock ? 'w-full max-w-[196px] p-2' : 'w-[252px] p-2.5'
+          } rounded-2xl bg-[#FFFDF9] border-2 border-[#CFC5B4] shadow-lg pointer-events-auto`}
         >
           <div className="flex items-center justify-between gap-1.5 pb-1.5 border-b border-[#E6DFD2]">
             <div className="min-w-0">
-              <div className="text-xs font-extrabold text-[#141816] flex items-center gap-1.5">
+              <div className="text-[11px] sm:text-xs font-extrabold text-[#141816] flex items-center gap-1.5">
                 <Building2 className="w-3.5 h-3.5 text-[#2F6B4F] shrink-0" />
                 <span className="truncate">
                   Suggestions ({activePlayerOwnedSpaces.length})
                 </span>
               </div>
-              <div className="text-[10px] font-mono-num font-semibold text-[#5A605C]">
+              <div className="text-[9px] sm:text-[10px] font-mono-num font-semibold text-[#5A605C]">
                 Bank: {bankBuildingSupply.housesLeft}H · {bankBuildingSupply.hotelsLeft}HTL
               </div>
             </div>
@@ -2841,7 +3690,7 @@ export default function App() {
                     sound.playClick();
                     setMonopolyTradeOpen(true);
                   }}
-                  className="px-2 py-1 rounded-md bg-[#EFECE3] border border-[#CFC5B4] text-[10px] font-bold text-[#141816] hover:bg-[#E2DBCD] flex items-center gap-1 cursor-pointer"
+                  className="px-1.5 sm:px-2 py-0.5 sm:py-1 rounded-md bg-[#EFECE3] border border-[#CFC5B4] text-[10px] font-bold text-[#141816] hover:bg-[#E2DBCD] flex items-center gap-1 cursor-pointer"
                 >
                   <ArrowLeftRight className="w-3 h-3 text-[#2F6B4F]" />
                   <span>Trade</span>
@@ -2861,8 +3710,8 @@ export default function App() {
             </div>
           </div>
           <div
-            className={`mt-2 space-y-1.5 ${
-              isMobileDock ? 'max-h-32' : 'max-h-44'
+            className={`mt-1.5 sm:mt-2 space-y-1.5 ${
+              isMobileDock ? 'max-h-28' : 'max-h-44'
             } overflow-y-auto pr-0.5`}
           >
             {monopolyActionSuggestions.length === 0 ? (
@@ -2886,14 +3735,14 @@ export default function App() {
                           : '#4C524E',
                       }}
                     />
-                    <span className="text-[11px] font-bold text-[#141816] truncate">
+                    <span className="text-[10px] sm:text-[11px] font-bold text-[#141816] truncate">
                       {item.spaceName}
                     </span>
                   </div>
                   <button
                     type="button"
                     onClick={item.onRun}
-                    className={`px-2 py-1 rounded-lg text-[10px] font-bold font-mono-num shrink-0 cursor-pointer ${
+                    className={`px-1.5 sm:px-2 py-1 rounded-lg text-[10px] font-bold font-mono-num shrink-0 cursor-pointer ${
                       item.kind === 'build'
                         ? 'bg-[#2F6B4F] text-white hover:bg-[#275A42]'
                         : item.kind === 'sell'
@@ -2921,7 +3770,11 @@ export default function App() {
               setSuggestionsDismissed(false);
               setMonopolyManageOpen(true);
             }}
-            className="min-h-[40px] px-2.5 sm:px-3 py-1.5 rounded-xl bg-[#FFFDF9] border border-[#CFC5B4] text-xs font-bold text-[#141816] shadow-sm hover:bg-white flex items-center gap-1.5 cursor-pointer"
+            className={`${
+              isMobileDock
+                ? 'min-h-[34px] px-2.5 py-1 text-[11px]'
+                : 'min-h-[40px] px-3 py-1.5 text-xs'
+            } rounded-xl bg-[#FFFDF9] border border-[#CFC5B4] font-bold text-[#141816] shadow-sm hover:bg-white flex items-center gap-1.5 cursor-pointer`}
           >
             <Building2 className="w-3.5 h-3.5 text-[#2F6B4F]" />
             <span>Deeds ({activePlayerOwnedSpaces.length})</span>
@@ -2934,7 +3787,11 @@ export default function App() {
               sound.playClick();
               setMonopolyTradeOpen(true);
             }}
-            className="min-h-[40px] px-2.5 sm:px-3 py-1.5 rounded-xl bg-[#FFFDF9] border border-[#CFC5B4] text-xs font-bold text-[#141816] shadow-sm hover:bg-white flex items-center gap-1.5 cursor-pointer"
+            className={`${
+              isMobileDock
+                ? 'min-h-[34px] px-2.5 py-1 text-[11px]'
+                : 'min-h-[40px] px-3 py-1.5 text-xs'
+            } rounded-xl bg-[#FFFDF9] border border-[#CFC5B4] font-bold text-[#141816] shadow-sm hover:bg-white flex items-center gap-1.5 cursor-pointer`}
           >
             <ArrowLeftRight className="w-3.5 h-3.5 text-[#2F6B4F]" />
             <span>Trade</span>
@@ -3007,18 +3864,24 @@ export default function App() {
             monopolyStartingCash={monopolyStartingCash}
             monopolyFreeParkingPot={monopolyFreeParkingPot}
             ludoTokensPerPlayer={ludoTokensPerPlayer}
+            isOnlineMode={isOnlineMode}
+            onlineRoom={onlineRoom}
+            localClientId={localClientId}
+            onToggleOnlineMode={handleToggleOnlineMode}
+            onJoinRoomCode={handleJoinRoomCode}
+            onOpenInvite={() => setInviteModalOpen(true)}
             onChangeGameMode={handleChangeGameMode}
-            onChangeTotalSquares={setTotalSquares}
-            onChangePlayerCount={setPlayerCount}
+            onChangeTotalSquares={handleChangeTotalSquares}
+            onChangePlayerCount={handleChangePlayerCount}
             onUpdatePlayerName={handleUpdatePlayerName}
             onSelectCharacter={handleSelectCharacter}
             onToggleBot={handleToggleBot}
             onUseCharacterNames={handleUseCharacterNames}
-            onChangeFinishRule={setFinishRule}
-            onChangeMonopolyStartingCash={setMonopolyStartingCash}
-            onChangeMonopolyFreeParkingPot={setMonopolyFreeParkingPot}
-            onChangeLudoTokensPerPlayer={setLudoTokensPerPlayer}
-            onStartGame={() => startNewGame()}
+            onChangeFinishRule={handleChangeFinishRule}
+            onChangeMonopolyStartingCash={handleChangeMonopolyStartingCash}
+            onChangeMonopolyFreeParkingPot={handleChangeMonopolyFreeParkingPot}
+            onChangeLudoTokensPerPlayer={handleChangeLudoTokensPerPlayer}
+            onStartGame={handleStartOrOnlineStart}
           />
         ) : (
           <div className="relative flex-1 w-full h-full overflow-hidden">
@@ -3039,18 +3902,19 @@ export default function App() {
               ludoSelectableTokens={ludoSelectableTokens}
               onClickLudoToken={(tIdx) => {
                 if (
+                  canControlActivePlayer &&
                   gameMode === 'ludo' &&
                   ludoPendingRoll !== null &&
                   ludoSelectableTokens.includes(tIdx)
                 ) {
-                  executeLudoTokenMove(tIdx);
+                  dispatchLudoTokenPick(tIdx);
                 }
               }}
             />
 
-            {/* Top-Left Cluster: Home/Sound/Rules + Player Card (+ Transaction line below) + Monopoly Suggestions beside it */}
-            <div className="absolute top-3 left-3 right-[104px] z-30 flex flex-wrap items-start gap-2 pointer-events-none">
-              <div className="flex items-center gap-1.5 shrink-0 pointer-events-auto">
+            {/* Top-Left Cluster: Home/Sound/Rules/Invite + Player Card (+ Transaction line below) + Monopoly Suggestions beside it */}
+            <div className="absolute top-2 left-2 right-[76px] sm:top-3 sm:left-3 sm:right-[104px] z-30 flex flex-wrap items-start gap-1.5 sm:gap-2 pointer-events-none">
+              <div className="flex items-center gap-1 sm:gap-1.5 shrink-0 pointer-events-auto">
                 <button
                   type="button"
                   onClick={() => {
@@ -3058,9 +3922,9 @@ export default function App() {
                     setLeaveConfirmOpen(true);
                   }}
                   aria-label="Return to Home"
-                  className="min-h-[40px] px-3 py-1.5 rounded-xl bg-[#FFFDF9] border-2 border-[#CFC5B4] text-xs font-bold text-[#141816] shadow-md hover:bg-white transition-colors flex items-center gap-1.5 cursor-pointer"
+                  className="min-h-[32px] sm:min-h-[40px] px-2 sm:px-3 py-1 sm:py-1.5 rounded-lg sm:rounded-xl bg-[#FFFDF9] border-2 border-[#CFC5B4] text-xs font-bold text-[#141816] shadow-md hover:bg-white transition-colors flex items-center gap-1.5 cursor-pointer"
                 >
-                  <Home className="w-4 h-4 text-[#2F6B4F]" />
+                  <Home className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#2F6B4F]" />
                   <span className="hidden sm:inline">Home</span>
                 </button>
 
@@ -3069,12 +3933,12 @@ export default function App() {
                   onClick={toggleSound}
                   aria-pressed={soundEnabled}
                   aria-label={soundEnabled ? 'Mute sound' : 'Enable sound'}
-                  className="w-10 h-10 rounded-xl bg-[#FFFDF9] border border-[#CFC5B4] text-[#141816] shadow-sm hover:bg-white transition-colors flex items-center justify-center cursor-pointer"
+                  className="w-8 h-8 sm:w-10 sm:h-10 rounded-lg sm:rounded-xl bg-[#FFFDF9] border border-[#CFC5B4] text-[#141816] shadow-sm hover:bg-white transition-colors flex items-center justify-center cursor-pointer"
                 >
                   {soundEnabled ? (
-                    <Volume2 className="w-4 h-4" />
+                    <Volume2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                   ) : (
-                    <VolumeX className="w-4 h-4" />
+                    <VolumeX className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                   )}
                 </button>
 
@@ -3085,16 +3949,33 @@ export default function App() {
                     setRulesOpen(true);
                   }}
                   aria-label="Game Rules"
-                  className="w-10 h-10 rounded-xl bg-[#FFFDF9] border border-[#CFC5B4] text-[#141816] shadow-sm hover:bg-white transition-colors flex items-center justify-center cursor-pointer"
+                  className="w-8 h-8 sm:w-10 sm:h-10 rounded-lg sm:rounded-xl bg-[#FFFDF9] border border-[#CFC5B4] text-[#141816] shadow-sm hover:bg-white transition-colors flex items-center justify-center cursor-pointer"
                 >
-                  <BookOpen className="w-4 h-4" />
+                  <BookOpen className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleOpenOrPromoteInvite}
+                  aria-label="Invite friends online"
+                  title="Share live game link"
+                  className={`min-h-[32px] sm:min-h-[40px] px-2 sm:px-3 py-1 sm:py-1.5 rounded-lg sm:rounded-xl border text-xs font-bold shadow-sm transition-colors flex items-center gap-1.5 cursor-pointer ${
+                    onlineRoom
+                      ? 'bg-[#E8F3EC] border-[#2F6B4F] text-[#1F563D] hover:bg-[#DCEEE3]'
+                      : 'bg-[#FFFDF9] border-[#CFC5B4] text-[#141816] hover:bg-white'
+                  }`}
+                >
+                  <Share2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#2F6B4F]" />
+                  <span className="hidden sm:inline">
+                    {onlineRoom ? `Invite (${onlineRoom.connectedClientIds.length})` : 'Invite'}
+                  </span>
                 </button>
               </div>
 
-              {/* Player Card (beside Rules icon) + Auto-disappearing single-line transaction underneath */}
+              {/* Player Card (beside Rules/Invite icon) + Auto-disappearing single-line transaction underneath */}
               {activePlayer && (
                 <div
-                  className="flex flex-col items-start gap-1.5 min-w-0 max-w-full"
+                  className="flex flex-col items-start gap-1 sm:gap-1.5 min-w-0 max-w-full"
                   aria-live="polite"
                 >
                   <div
@@ -3104,19 +3985,22 @@ export default function App() {
                           ? LUDO_COLORS[activePlayer.ludoColor].primary
                           : activeChar.accentColor,
                     }}
-                    className="flex items-center gap-2.5 rounded-2xl bg-[#FFFDF9] border-2 px-2.5 py-1.5 sm:px-3 sm:py-1.5 shadow-md"
+                    className="flex items-center gap-1.5 sm:gap-2.5 rounded-xl sm:rounded-2xl bg-[#FFFDF9] border-2 px-2 py-1 sm:px-3 sm:py-1.5 shadow-md"
                   >
                     <CharacterAvatar
                       characterId={activePlayer.characterId}
-                      size={32}
+                      className="w-6 h-6 sm:w-8 sm:h-8"
                       isActive={!winner}
                       showCrown={activePlayer.finishRank === 1}
                     />
                     <div className="min-w-0">
-                      <div className="text-xs sm:text-sm font-extrabold text-[#141816] leading-tight truncate max-w-[140px] sm:max-w-[210px]">
+                      <div className="text-[11px] sm:text-sm font-extrabold text-[#141816] leading-tight truncate max-w-[115px] sm:max-w-[210px]">
                         {activePlayer.name}
+                        {onlineRoom && activePlayer.ownerClientId === localClientId
+                          ? ' (You)'
+                          : ''}
                       </div>
-                      <div className="mt-0.5 flex items-center gap-1.5 text-[11px] font-semibold text-[#2C332F] whitespace-nowrap">
+                      <div className="mt-0.5 flex items-center gap-1 sm:gap-1.5 text-[10px] sm:text-[11px] font-semibold text-[#2C332F] whitespace-nowrap">
                         <span
                           className="font-bold"
                           style={{
@@ -3128,13 +4012,17 @@ export default function App() {
                         >
                           {winner
                             ? 'Finished'
-                            : gameMode === 'ludo' && ludoPendingRoll !== null
-                              ? `Rolled ${ludoPendingRoll} · Tap a token`
-                              : activePlayer.isBot
-                                ? 'Bot Turn'
-                                : gameMode === 'ludo' && activePlayer.ludoColor
-                                  ? `${LUDO_COLORS[activePlayer.ludoColor].label} Turn`
-                                  : 'Current Turn'}
+                            : onlineRoom && !canControlActivePlayer && !activePlayer.isBot
+                              ? 'Waiting...'
+                              : gameMode === 'ludo' && ludoPendingRoll !== null
+                                ? `Rolled ${ludoPendingRoll} · Tap token`
+                                : activePlayer.isBot
+                                  ? 'Bot Turn'
+                                  : onlineRoom && activePlayer.ownerClientId === localClientId
+                                    ? 'Your Turn'
+                                    : gameMode === 'ludo' && activePlayer.ludoColor
+                                      ? `${LUDO_COLORS[activePlayer.ludoColor].label} Turn`
+                                      : 'Current Turn'}
                         </span>
                         <span aria-hidden="true">·</span>
                         {gameMode === 'monopoly' ? (
@@ -3143,7 +4031,7 @@ export default function App() {
                               ${activePlayer.cash.toLocaleString()}
                             </span>
                             <span aria-hidden="true">·</span>
-                            <span className="truncate max-w-[80px] sm:max-w-[115px] text-[#141816]">
+                            <span className="truncate max-w-[68px] sm:max-w-[115px] text-[#141816]">
                               {activePlayer.inJail
                                 ? 'In Jail'
                                 : MONOPOLY_SPACES[activePlayer.position]?.shortName}
@@ -3171,7 +4059,7 @@ export default function App() {
                   </div>
 
                   {gameMode === 'monopoly' && activeMonopolyTx && (
-                    <div className="rounded-xl bg-[#FFFDF9] border border-[#CFC5B4] px-2.5 py-1 shadow-sm flex items-center gap-2 text-[11px] font-bold max-w-[260px] sm:max-w-[340px]">
+                    <div className="rounded-lg sm:rounded-xl bg-[#FFFDF9] border border-[#CFC5B4] px-2 py-0.5 sm:px-2.5 sm:py-1 shadow-sm flex items-center gap-1.5 sm:gap-2 text-[10px] sm:text-[11px] font-bold max-w-[225px] sm:max-w-[340px]">
                       <span className="text-[#141816] truncate">
                         {activeMonopolyTx.text}
                       </span>
@@ -3192,10 +4080,10 @@ export default function App() {
                 activePlayer &&
                 monopolyPendingBuy &&
                 pendingBuySpace && (
-                  <div className="pointer-events-auto flex items-center gap-2.5 rounded-2xl bg-[#FFFDF9] border-2 border-[#2F6B4F] px-2.5 py-1.5 sm:px-3 sm:py-1.5 shadow-md max-w-full">
+                  <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-2.5 rounded-xl sm:rounded-2xl bg-[#FFFDF9] border-2 border-[#2F6B4F] px-2 py-1 sm:px-3 sm:py-1.5 shadow-md max-w-full">
                     {pendingBuySpace.colorGroup && (
                       <span
-                        className="w-2 h-8 rounded-xs shrink-0"
+                        className="w-1.5 sm:w-2 h-6 sm:h-8 rounded-xs shrink-0"
                         style={{
                           backgroundColor:
                             MONOPOLY_GROUP_COLORS[pendingBuySpace.colorGroup],
@@ -3203,10 +4091,10 @@ export default function App() {
                       />
                     )}
                     <div className="min-w-0">
-                      <div className="text-xs sm:text-sm font-extrabold text-[#141816] leading-tight truncate max-w-[135px] sm:max-w-[220px]">
+                      <div className="text-[11px] sm:text-sm font-extrabold text-[#141816] leading-tight truncate max-w-[105px] sm:max-w-[220px]">
                         {pendingBuySpace.name}
                       </div>
-                      <div className="mt-0.5 text-[11px] font-semibold text-[#2C332F] whitespace-nowrap">
+                      <div className="mt-0.5 text-[10px] sm:text-[11px] font-semibold text-[#2C332F] whitespace-nowrap">
                         Price ${pendingBuySpace.price}
                         {pendingBuySpace.rents
                           ? ` · Rent $${pendingBuySpace.rents[0]}`
@@ -3217,13 +4105,14 @@ export default function App() {
                     <button
                       type="button"
                       disabled={
-                        pendingBuySpace.price !== undefined &&
-                        activePlayer.cash < pendingBuySpace.price
+                        !canControlActivePlayer ||
+                        (pendingBuySpace.price !== undefined &&
+                          activePlayer.cash < pendingBuySpace.price)
                       }
-                      onClick={handleMonopolyBuy}
-                      className="shrink-0 h-8 px-3 rounded-xl bg-[#2F6B4F] text-white text-xs font-bold flex items-center gap-1.5 hover:bg-[#275A42] disabled:opacity-45 whitespace-nowrap cursor-pointer"
+                      onClick={dispatchMonopolyBuy}
+                      className="shrink-0 h-7 sm:h-8 px-2 sm:px-3 rounded-lg sm:rounded-xl bg-[#2F6B4F] text-white text-[11px] sm:text-xs font-bold flex items-center gap-1 sm:gap-1.5 hover:bg-[#275A42] disabled:opacity-45 whitespace-nowrap cursor-pointer"
                     >
-                      <Check className="w-3.5 h-3.5 shrink-0" />
+                      <Check className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
                       <span>Buy ${pendingBuySpace.price}</span>
                     </button>
                   </div>
@@ -3233,25 +4122,25 @@ export default function App() {
               {gameMode === 'monopoly' &&
                 activePlayer &&
                 activePlayer.inJail &&
-                !activePlayer.isBot &&
+                canControlActivePlayer &&
                 !isAnimatingTurn &&
                 !monopolyPendingBuy && (
-                  <div className="pointer-events-auto flex items-center gap-2 rounded-2xl bg-[#FFFDF9] border-2 border-[#D98245] px-2.5 py-1.5 sm:px-3 sm:py-1.5 shadow-md max-w-full">
-                    <KeyRound className="w-4 h-4 text-[#7A3107] shrink-0" />
+                  <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-2 rounded-xl sm:rounded-2xl bg-[#FFFDF9] border-2 border-[#D98245] px-2 py-1 sm:px-3 sm:py-1.5 shadow-md max-w-full">
+                    <KeyRound className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#7A3107] shrink-0" />
                     <div className="min-w-0">
-                      <div className="text-xs sm:text-sm font-extrabold text-[#7A3107] leading-tight whitespace-nowrap">
+                      <div className="text-[11px] sm:text-sm font-extrabold text-[#7A3107] leading-tight whitespace-nowrap">
                         In Jail ({activePlayer.jailTurns}/3)
                       </div>
-                      <div className="mt-0.5 text-[11px] font-semibold text-[#2C332F] whitespace-nowrap">
+                      <div className="mt-0.5 text-[10px] sm:text-[11px] font-semibold text-[#2C332F] whitespace-nowrap">
                         Pay or roll doubles
                       </div>
                     </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
+                    <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
                       {activePlayer.cash >= 50 && (
                         <button
                           type="button"
-                          onClick={handleMonopolyPayBail}
-                          className="h-8 px-2.5 rounded-xl bg-[#FDF1E8] border border-[#D98245] text-xs font-bold text-[#7A3107] hover:bg-[#FCE8D8] whitespace-nowrap cursor-pointer"
+                          onClick={dispatchMonopolyPayBail}
+                          className="h-7 sm:h-8 px-2 sm:px-2.5 rounded-lg sm:rounded-xl bg-[#FDF1E8] border border-[#D98245] text-[11px] sm:text-xs font-bold text-[#7A3107] hover:bg-[#FCE8D8] whitespace-nowrap cursor-pointer"
                         >
                           Pay $50
                         </button>
@@ -3259,8 +4148,8 @@ export default function App() {
                       {activePlayer.getOutOfJailCards > 0 && (
                         <button
                           type="button"
-                          onClick={handleMonopolyUseJailCard}
-                          className="h-8 px-2.5 rounded-xl bg-[#2F6B4F] text-white text-xs font-bold hover:bg-[#275A42] whitespace-nowrap cursor-pointer"
+                          onClick={dispatchMonopolyUseJailCard}
+                          className="h-7 sm:h-8 px-2 sm:px-2.5 rounded-lg sm:rounded-xl bg-[#2F6B4F] text-white text-[11px] sm:text-xs font-bold hover:bg-[#275A42] whitespace-nowrap cursor-pointer"
                         >
                           Free Card
                         </button>
@@ -3277,7 +4166,7 @@ export default function App() {
 
             {/* Upper-Right Corner: Vertically Stacked View Options */}
             <div
-              className="absolute top-3 right-3 z-30 flex flex-col gap-1.5"
+              className="absolute top-2 right-2 sm:top-3 sm:right-3 z-30 flex flex-col gap-1 sm:gap-1.5"
               role="group"
               aria-label="Camera angle"
             >
@@ -3300,7 +4189,7 @@ export default function App() {
                     }}
                     aria-pressed={selected}
                     title={`Switch to ${cam.label} and recenter`}
-                    className={`min-h-[34px] px-3 py-1.5 rounded-xl border text-xs font-bold transition-colors whitespace-nowrap shadow-sm cursor-pointer ${
+                    className={`min-h-[28px] sm:min-h-[34px] px-2 sm:px-3 py-1 sm:py-1.5 rounded-lg sm:rounded-xl border text-[10px] sm:text-xs font-bold transition-colors whitespace-nowrap shadow-sm cursor-pointer ${
                       selected
                         ? 'bg-[#2F6B4F] border-[#2F6B4F] text-white'
                         : 'bg-[#FFFDF9] border-[#CFC5B4] text-[#141816] hover:bg-white'
@@ -3314,16 +4203,16 @@ export default function App() {
 
             {/* Monopoly Drawn Card Overlay Toast */}
             {gameMode === 'monopoly' && monopolyCardBanner && (
-              <div className="absolute bottom-24 left-1/2 -translate-x-1/2 z-20 pointer-events-none max-w-[88%]">
+              <div className="absolute bottom-36 sm:bottom-24 left-1/2 -translate-x-1/2 z-20 pointer-events-none w-[calc(100%-24px)] max-w-[280px] sm:max-w-md">
                 <div
-                  className={`rounded-2xl border-2 px-4 py-3 shadow-lg text-center bg-[#FFFDF9] ${
+                  className={`rounded-xl sm:rounded-2xl border-2 px-3 py-2 sm:px-4 sm:py-3 shadow-lg text-center bg-[#FFFDF9] ${
                     monopolyCardBanner.deck === 'Chance'
                       ? 'border-[#D95D24]'
                       : 'border-[#2B6CB0]'
                   }`}
                 >
                   <div
-                    className={`text-[11px] font-extrabold uppercase tracking-wide ${
+                    className={`text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wide ${
                       monopolyCardBanner.deck === 'Chance'
                         ? 'text-[#B54312]'
                         : 'text-[#1D4E89]'
@@ -3331,10 +4220,10 @@ export default function App() {
                   >
                     {monopolyCardBanner.deck}
                   </div>
-                  <div className="font-display text-sm sm:text-base font-bold text-[#141816] mt-0.5">
+                  <div className="font-display text-xs sm:text-base font-bold text-[#141816] mt-0.5">
                     {monopolyCardBanner.title}
                   </div>
-                  <div className="text-xs font-medium text-[#2C332F] mt-0.5">
+                  <div className="text-[11px] sm:text-xs font-medium text-[#2C332F] mt-0.5">
                     {monopolyCardBanner.description}
                   </div>
                 </div>
@@ -3343,7 +4232,7 @@ export default function App() {
 
             {/* Mobile: Monopoly Suggestions / Deeds & Trade relocated to bottom right next to the Dice */}
             {gameMode === 'monopoly' && activePlayer && (
-              <div className="sm:hidden absolute bottom-2 left-2 right-[144px] z-30 flex items-end pointer-events-none">
+              <div className="sm:hidden absolute bottom-2 left-2 right-[176px] z-30 flex items-end pointer-events-none">
                 {renderMonopolyManageWidget(true)}
               </div>
             )}
@@ -3357,6 +4246,7 @@ export default function App() {
                   secondValue={gameMode === 'monopoly' ? secondDiceValue : undefined}
                   isRolling={isRolling}
                   disabled={
+                    !canControlActivePlayer ||
                     isAnimatingTurn ||
                     activePlayer.isBot ||
                     Boolean(winner) ||
@@ -3373,11 +4263,13 @@ export default function App() {
                   buttonLabel={
                     activePlayer.isBot
                       ? 'Bot...'
-                      : isAnimatingTurn
-                        ? 'Moving...'
-                        : ludoPendingRoll !== null
-                          ? 'Tap Token'
-                          : 'Roll'
+                      : !canControlActivePlayer
+                        ? 'Waiting...'
+                        : isAnimatingTurn
+                          ? 'Moving...'
+                          : ludoPendingRoll !== null
+                            ? 'Tap Token'
+                            : 'Roll'
                   }
                 />
               </div>
@@ -3389,36 +4281,38 @@ export default function App() {
       {/* Leave Game Confirmation Modal */}
       {leaveConfirmOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#141816]/55"
+          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-[#141816]/55"
           role="dialog"
           aria-modal="true"
           aria-labelledby="leave-confirm-title"
         >
-          <div className="w-full max-w-sm rounded-2xl bg-[#FFFDF9] border-2 border-[#CFC5B4] shadow-xl p-5">
+          <div className="w-full max-w-sm rounded-2xl bg-[#FFFDF9] border-2 border-[#CFC5B4] shadow-xl p-4 sm:p-5">
             <h2
               id="leave-confirm-title"
-              className="font-display text-lg font-bold text-[#141816]"
+              className="font-display text-base sm:text-lg font-bold text-[#141816]"
             >
-              Return to Home?
+              {onlineRoom && !isOnlineHost ? 'Leave Online Match?' : 'Return to Home?'}
             </h2>
-            <p className="mt-1.5 text-sm text-[#2C332F]">
-              Your current {GAME_MODE_TITLES[gameMode]} match progress will be lost if you leave now.
+            <p className="mt-1.5 text-xs sm:text-sm text-[#2C332F]">
+              {onlineRoom && !isOnlineHost
+                ? `You will disconnect from this ${GAME_MODE_TITLES[gameMode]} room.`
+                : `Your current ${GAME_MODE_TITLES[gameMode]} match progress will be lost if you leave now.`}
             </p>
-            <div className="mt-5 flex items-center justify-end gap-2">
+            <div className="mt-4 sm:mt-5 flex items-center justify-end gap-2">
               <button
                 type="button"
                 onClick={() => {
                   sound.playClick();
                   setLeaveConfirmOpen(false);
                 }}
-                className="min-h-[40px] px-4 py-2 rounded-xl bg-[#EFECE3] border border-[#D7CFC1] text-sm font-bold text-[#141816] hover:bg-[#E2DBCD] cursor-pointer"
+                className="min-h-[38px] sm:min-h-[40px] px-3.5 sm:px-4 py-1.5 sm:py-2 rounded-xl bg-[#EFECE3] border border-[#D7CFC1] text-xs sm:text-sm font-bold text-[#141816] hover:bg-[#E2DBCD] cursor-pointer"
               >
                 Keep Playing
               </button>
               <button
                 type="button"
                 onClick={handleBackToSetup}
-                className="min-h-[40px] px-4 py-2 rounded-xl bg-[#C84B31] text-white text-sm font-bold hover:bg-[#B23D25] cursor-pointer"
+                className="min-h-[38px] sm:min-h-[40px] px-3.5 sm:px-4 py-1.5 sm:py-2 rounded-xl bg-[#C84B31] text-white text-xs sm:text-sm font-bold hover:bg-[#B23D25] cursor-pointer"
               >
                 Leave Game
               </button>
@@ -3443,21 +4337,24 @@ export default function App() {
           auction={monopolyAuction}
           players={players}
           ownership={monopolyOwnership}
-          onBid={handleMonopolyAuctionBid}
-          onPass={handleMonopolyAuctionPass}
+          isOnline={Boolean(onlineRoom)}
+          isOnlineHost={isOnlineHost}
+          localClientId={localClientId}
+          onBid={dispatchMonopolyAuctionBid}
+          onPass={dispatchMonopolyAuctionPass}
         />
       )}
 
       {gameMode === 'monopoly' &&
         monopolyTradeOpen &&
         activePlayer &&
-        !activePlayer.isBot &&
+        canControlActivePlayer &&
         phase === 'PLAYING' && (
           <MonopolyTradeModal
             activePlayer={activePlayer}
             players={players}
             ownership={monopolyOwnership}
-            onAcceptTrade={handleMonopolyAcceptTrade}
+            onAcceptTrade={dispatchMonopolyAcceptTrade}
             onClose={() => setMonopolyTradeOpen(false)}
           />
         )}
@@ -3469,10 +4366,28 @@ export default function App() {
           winner={winner}
           players={players}
           monopolyOwnership={monopolyOwnership}
-          onPlayAgain={() => startNewGame()}
+          onPlayAgain={handleStartOrOnlineStart}
           onChangePlayers={handleBackToSetup}
         />
       )}
+
+      {(joiningRoomId || needsSeatClaim) && (
+        <OnlineJoinModal
+          room={onlineRoom}
+          roomError={roomError}
+          joiningRoomId={joiningRoomId}
+          localClientId={localClientId}
+          onClaimSeat={handleClaimOnlineSeat}
+          onLeaveRoom={leaveOnlineRoom}
+        />
+      )}
+
+      <OnlineInviteModal
+        isOpen={inviteModalOpen}
+        room={onlineRoom}
+        localClientId={localClientId}
+        onClose={() => setInviteModalOpen(false)}
+      />
     </div>
   );
 }

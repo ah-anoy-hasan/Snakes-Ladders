@@ -18,11 +18,12 @@ export const CharacterAvatar: React.FC<CharacterAvatarProps> = ({
   className = '',
 }) => {
   const char = getCharacterById(characterId);
+  const hasCustomWidth = /\bw-/.test(className);
 
   return (
     <div
       className={`relative inline-flex items-center justify-center shrink-0 select-none ${className}`}
-      style={{ width: size, height: size }}
+      style={hasCustomWidth ? undefined : { width: size, height: size }}
     >
       {showCrown && (
         <svg

@@ -47,14 +47,14 @@ export const RulesModal: React.FC<RulesModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#1F2421]/55"
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-[#1F2421]/55"
       role="dialog"
       aria-modal="true"
       aria-labelledby="rules-title"
     >
-      <div className="w-full max-w-lg max-h-[90dvh] overflow-y-auto rounded-2xl bg-[#FAF8F3] border border-[#DDD6C8] shadow-xl p-5 sm:p-6">
-        <div className="flex items-center justify-between pb-4 border-b border-[#E7E1D5]">
-          <h2 id="rules-title" className="font-display text-xl font-bold text-[#1F2421]">
+      <div className="w-full max-w-lg max-h-[90dvh] overflow-y-auto rounded-2xl bg-[#FAF8F3] border border-[#DDD6C8] shadow-xl p-4 sm:p-6">
+        <div className="flex items-center justify-between gap-2 pb-3 sm:pb-4 border-b border-[#E7E1D5]">
+          <h2 id="rules-title" className="font-display text-lg sm:text-xl font-bold text-[#1F2421] truncate">
             How to Play · {MODE_LABELS[gameMode]}
           </h2>
           <button
@@ -64,13 +64,13 @@ export const RulesModal: React.FC<RulesModalProps> = ({
               onClose();
             }}
             aria-label="Close rules"
-            className="w-10 h-10 rounded-lg flex items-center justify-center text-[#5A605C] hover:bg-[#EFECE3] hover:text-[#1F2421] transition-colors cursor-pointer"
+            className="w-8 h-8 sm:w-10 sm:h-10 rounded-lg flex items-center justify-center text-[#5A605C] hover:bg-[#EFECE3] hover:text-[#1F2421] transition-colors cursor-pointer shrink-0"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4 sm:w-5 sm:h-5" />
           </button>
         </div>
 
-        <div className="mt-4 space-y-3.5 text-sm leading-relaxed text-[#3B423D]">
+        <div className="mt-3 sm:mt-4 space-y-3 sm:space-y-3.5 text-xs sm:text-sm leading-relaxed text-[#3B423D]">
           {gameMode === 'monopoly' ? (
             <>
               <p>

@@ -17,6 +17,9 @@ interface MonopolyAuctionModalProps {
   auction: MonopolyAuctionState;
   players: Player[];
   ownership: Record<number, MonopolyOwnership>;
+  isOnline?: boolean;
+  isOnlineHost?: boolean;
+  localClientId?: string;
   onBid: (playerId: string, amount: number) => void;
   onPass: (playerId: string) => void;
 }
@@ -25,6 +28,9 @@ export const MonopolyAuctionModal: React.FC<MonopolyAuctionModalProps> = ({
   auction,
   players,
   ownership,
+  isOnline = false,
+  isOnlineHost = true,
+  localClientId,
   onBid,
   onPass,
 }) => {
@@ -35,10 +41,16 @@ export const MonopolyAuctionModal: React.FC<MonopolyAuctionModalProps> = ({
     : null;
 
   const minNextBid = auction.currentBid === 0 ? 10 : auction.currentBid + 10;
+  const canControlHumanBidder = Boolean(
+    turnBidder &&
+      !turnBidder.isBot &&
+      (!isOnline || !turnBidder.ownerClientId || turnBidder.ownerClientId === localClientId)
+  );
 
-  // Smart automated Bot bidding turn inside Auction
+  // Smart automated Bot bidding turn inside Auction (only Host executes in Online mode)
   useEffect(() => {
     if (!turnBidder || !turnBidder.isBot) return;
+    if (isOnline && !isOnlineHost) return;
 
     const timer = window.setTimeout(() => {
       if (auction.highestBidderId === turnBidder.id) {
@@ -63,6 +75,8 @@ export const MonopolyAuctionModal: React.FC<MonopolyAuctionModalProps> = ({
     return () => window.clearTimeout(timer);
   }, [
     turnBidder,
+    isOnline,
+    isOnlineHost,
     auction.highestBidderId,
     auction.spaceIndex,
     auction.currentBid,
@@ -77,15 +91,15 @@ export const MonopolyAuctionModal: React.FC<MonopolyAuctionModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#141816]/55"
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-[#141816]/55"
       role="dialog"
       aria-modal="true"
       aria-labelledby="auction-modal-title"
     >
-      <div className="w-full max-w-md rounded-2xl bg-[#FFFDF9] border-2 border-[#CFC5B4] shadow-2xl overflow-hidden">
+      <div className="w-full max-w-md max-h-[92dvh] overflow-y-auto rounded-2xl bg-[#FFFDF9] border-2 border-[#CFC5B4] shadow-2xl">
         {/* Property Color Header */}
         <div
-          className="h-3 w-full"
+          className="h-2.5 sm:h-3 w-full"
           style={{
             backgroundColor: space.colorGroup
               ? MONOPOLY_GROUP_COLORS[space.colorGroup]
@@ -93,20 +107,20 @@ export const MonopolyAuctionModal: React.FC<MonopolyAuctionModalProps> = ({
           }}
         />
 
-        <div className="p-4 sm:p-5">
-          <div className="flex items-start justify-between gap-3">
-            <div>
-              <div className="flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-[#2F6B4F]">
-                <Gavel className="w-4 h-4 shrink-0" />
+        <div className="p-3.5 sm:p-5">
+          <div className="flex items-start justify-between gap-2.5 sm:gap-3">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 text-[11px] sm:text-xs font-extrabold uppercase tracking-wider text-[#2F6B4F]">
+                <Gavel className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
                 <span>Property Auction</span>
               </div>
               <h2
                 id="auction-modal-title"
-                className="font-display text-xl font-bold text-[#141816] mt-0.5"
+                className="font-display text-lg sm:text-xl font-bold text-[#141816] mt-0.5 truncate"
               >
                 {space.name}
               </h2>
-              <p className="text-xs font-semibold text-[#3B423D] mt-0.5">
+              <p className="text-[11px] sm:text-xs font-semibold text-[#3B423D] mt-0.5">
                 List Price{' '}
                 <span className="font-mono-num text-[#141816]">
                   ${space.price}
@@ -132,21 +146,21 @@ export const MonopolyAuctionModal: React.FC<MonopolyAuctionModalProps> = ({
               </p>
             </div>
 
-            <div className="rounded-xl bg-[#FAF8F3] border border-[#D7CFC1] px-3 py-2 text-right shrink-0">
+            <div className="rounded-xl bg-[#FAF8F3] border border-[#D7CFC1] px-2.5 py-1.5 sm:px-3 sm:py-2 text-right shrink-0">
               <div className="text-[10px] font-bold uppercase tracking-wide text-[#5A605C]">
                 Current Bid
               </div>
-              <div className="font-mono-num text-xl font-extrabold text-[#1F563D]">
+              <div className="font-mono-num text-lg sm:text-xl font-extrabold text-[#1F563D]">
                 ${auction.currentBid}
               </div>
-              <div className="text-[11px] font-semibold text-[#2C332F] truncate max-w-[110px]">
+              <div className="text-[10px] sm:text-[11px] font-semibold text-[#2C332F] truncate max-w-[92px] sm:max-w-[110px]">
                 {highestBidder ? highestBidder.name : 'Opening Bid'}
               </div>
             </div>
           </div>
 
           {/* Bidder Roster */}
-          <div className="mt-4 space-y-1.5 max-h-44 overflow-y-auto">
+          <div className="mt-3 sm:mt-4 space-y-1.5 max-h-32 sm:max-h-44 overflow-y-auto">
             {auction.activeParticipantIds.map((pid) => {
               const p = players.find((pl) => pl.id === pid);
               if (!p) return null;
@@ -156,7 +170,7 @@ export const MonopolyAuctionModal: React.FC<MonopolyAuctionModalProps> = ({
               return (
                 <div
                   key={pid}
-                  className={`rounded-xl border px-2.5 py-2 flex items-center justify-between gap-2 ${
+                  className={`rounded-xl border px-2 sm:px-2.5 py-1.5 sm:py-2 flex items-center justify-between gap-2 ${
                     isTurn
                       ? 'bg-[#F0F7F3] border-[#2F6B4F]'
                       : isPassed
@@ -167,20 +181,20 @@ export const MonopolyAuctionModal: React.FC<MonopolyAuctionModalProps> = ({
                   <div className="flex items-center gap-2 min-w-0">
                     <CharacterAvatar
                       characterId={p.characterId}
-                      size={28}
+                      className="w-6 h-6 sm:w-7 sm:h-7"
                       isActive={isTurn}
                     />
                     <div className="min-w-0">
                       <div className="text-xs font-extrabold text-[#141816] truncate">
                         {p.name}
                       </div>
-                      <div className="text-[11px] font-mono-num font-bold text-[#3B423D]">
+                      <div className="text-[10px] sm:text-[11px] font-mono-num font-bold text-[#3B423D]">
                         ${p.cash.toLocaleString()}
                       </div>
                     </div>
                   </div>
                   <span
-                    className={`px-2 py-1 rounded-md text-[11px] font-bold shrink-0 ${
+                    className={`px-2 py-0.5 sm:py-1 rounded-md text-[10px] sm:text-[11px] font-bold shrink-0 ${
                       isPassed
                         ? 'bg-[#E7E1D5] text-[#4C524E]'
                         : isLeader
@@ -206,8 +220,8 @@ export const MonopolyAuctionModal: React.FC<MonopolyAuctionModalProps> = ({
           </div>
 
           {/* Active Human Bid Controls */}
-          <div className="mt-4 pt-3 border-t border-[#E6DFD2]">
-            {turnBidder && !turnBidder.isBot ? (
+          <div className="mt-3 sm:mt-4 pt-3 border-t border-[#E6DFD2]">
+            {canControlHumanBidder && turnBidder ? (
               <div>
                 <div className="text-xs font-bold text-[#141816] mb-2">
                   {turnBidder.name}&apos;s turn to bid (Cash:{' '}
@@ -216,7 +230,7 @@ export const MonopolyAuctionModal: React.FC<MonopolyAuctionModalProps> = ({
                   </span>
                   )
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-1.5 sm:gap-2">
                   {bidIncrements.map((inc) => {
                     const targetBid =
                       auction.currentBid === 0 ? inc : auction.currentBid + inc;
@@ -230,7 +244,7 @@ export const MonopolyAuctionModal: React.FC<MonopolyAuctionModalProps> = ({
                           sound.playClick();
                           onBid(turnBidder.id, targetBid);
                         }}
-                        className="flex-1 min-w-[76px] min-h-[42px] px-3 py-2 rounded-xl bg-[#2F6B4F] text-white text-xs font-extrabold font-mono-num hover:bg-[#275A42] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                        className="sm:flex-1 sm:min-w-[76px] min-h-[38px] sm:min-h-[42px] px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl bg-[#2F6B4F] text-white text-xs font-extrabold font-mono-num hover:bg-[#275A42] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors"
                       >
                         {auction.currentBid === 0
                           ? `Bid $${targetBid}`
@@ -244,9 +258,10 @@ export const MonopolyAuctionModal: React.FC<MonopolyAuctionModalProps> = ({
                       sound.playClick();
                       onPass(turnBidder.id);
                     }}
-                    className="min-h-[42px] px-4 py-2 rounded-xl bg-[#EFECE3] border border-[#CFC5B4] text-xs font-bold text-[#141816] hover:bg-[#E2DBCD] cursor-pointer transition-colors"
+                    title="Pass (Space)"
+                    className="min-h-[38px] sm:min-h-[42px] px-3 sm:px-4 py-1.5 sm:py-2 rounded-xl bg-[#EFECE3] border border-[#CFC5B4] text-xs font-bold text-[#141816] hover:bg-[#E2DBCD] cursor-pointer transition-colors"
                   >
-                    Pass
+                    Pass <span className="hidden sm:inline font-normal text-[#4C524E]">(Space)</span>
                   </button>
                 </div>
                 {turnBidder.cash < minNextBid && (
@@ -256,9 +271,11 @@ export const MonopolyAuctionModal: React.FC<MonopolyAuctionModalProps> = ({
                 )}
               </div>
             ) : (
-              <div className="min-h-[42px] flex items-center justify-center text-xs font-bold text-[#3B423D]">
+              <div className="min-h-[38px] sm:min-h-[42px] flex items-center justify-center text-xs font-bold text-[#3B423D]">
                 {turnBidder
-                  ? `${turnBidder.name} is considering a bid...`
+                  ? turnBidder.isBot
+                    ? `${turnBidder.name} is considering a bid...`
+                    : `Waiting for ${turnBidder.name} to bid or pass...`
                   : 'Resolving auction...'}
               </div>
             )}

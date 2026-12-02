@@ -69,32 +69,32 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#1F2421]/55"
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-[#1F2421]/55"
       role="dialog"
       aria-modal="true"
       aria-labelledby="victory-title"
     >
-      <div className="w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-2xl bg-[#FAF8F3] border border-[#DDD6C8] shadow-2xl p-5 sm:p-6 text-center">
-        <div className="flex justify-center mt-2">
+      <div className="w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-2xl bg-[#FAF8F3] border border-[#DDD6C8] shadow-2xl p-4 sm:p-6 text-center">
+        <div className="flex justify-center mt-1 sm:mt-2">
           <CharacterAvatar
             characterId={winner.characterId}
-            size={88}
+            className="w-16 h-16 sm:w-[88px] sm:h-[88px]"
             isActive
             showCrown
           />
         </div>
 
-        <p className="mt-4 text-xs font-medium text-[#616762]">
+        <p className="mt-3 sm:mt-4 text-[11px] sm:text-xs font-medium text-[#616762]">
           1st Place Champion · {MODE_LABELS[gameMode]}
         </p>
         <h2
           id="victory-title"
-          className="mt-1 font-display text-2xl sm:text-3xl font-bold text-[#1F2421]"
+          className="mt-1 font-display text-xl sm:text-3xl font-bold text-[#1F2421]"
           style={{ textWrap: 'balance' }}
         >
           {winner.name} Wins 1st Place!
         </h2>
-        <p className="mt-1 text-sm text-[#5A605C]">
+        <p className="mt-1 text-xs sm:text-sm text-[#5A605C]">
           {gameMode === 'monopoly' ? (
             <>
               {winnerChar.name} the {winnerChar.species} finished as the richest tycoon with{' '}
@@ -121,68 +121,68 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
           )}
         </p>
 
-        <div className="mt-5 grid grid-cols-3 gap-2 rounded-xl bg-[#F0ECE2] p-3 text-center">
+        <div className="mt-4 sm:mt-5 grid grid-cols-3 gap-1.5 sm:gap-2 rounded-xl bg-[#F0ECE2] p-2.5 sm:p-3 text-center">
           {gameMode === 'monopoly' ? (
             <>
               <div>
-                <div className="font-mono-num text-lg font-bold text-[#2F6B4F]">
+                <div className="font-mono-num text-base sm:text-lg font-bold text-[#2F6B4F]">
                   ${winnerNetWorth.toLocaleString()}
                 </div>
-                <div className="text-xs text-[#616762]">Net Worth</div>
+                <div className="text-[11px] sm:text-xs text-[#616762]">Net Worth</div>
               </div>
               <div>
-                <div className="font-mono-num text-lg font-bold text-[#1F2421]">
+                <div className="font-mono-num text-base sm:text-lg font-bold text-[#1F2421]">
                   {winnerPropsCount}
                 </div>
-                <div className="text-xs text-[#616762]">Deeds</div>
+                <div className="text-[11px] sm:text-xs text-[#616762]">Deeds</div>
               </div>
               <div>
-                <div className="font-mono-num text-lg font-bold text-[#D95D24]">
+                <div className="font-mono-num text-base sm:text-lg font-bold text-[#D95D24]">
                   {winnerHousesCount}
                 </div>
-                <div className="text-xs text-[#616762]">Buildings</div>
+                <div className="text-[11px] sm:text-xs text-[#616762]">Buildings</div>
               </div>
             </>
           ) : gameMode === 'ludo' ? (
             <>
               <div>
-                <div className="font-mono-num text-lg font-bold text-[#1F2421]">
+                <div className="font-mono-num text-base sm:text-lg font-bold text-[#1F2421]">
                   {winner.turnsTaken}
                 </div>
-                <div className="text-xs text-[#616762]">Turns</div>
+                <div className="text-[11px] sm:text-xs text-[#616762]">Turns</div>
               </div>
               <div>
-                <div className="font-mono-num text-lg font-bold text-[#2F6B4F]">
+                <div className="font-mono-num text-base sm:text-lg font-bold text-[#2F6B4F]">
                   {winner.ludoHomeCount}
                 </div>
-                <div className="text-xs text-[#616762]">Home</div>
+                <div className="text-[11px] sm:text-xs text-[#616762]">Home</div>
               </div>
               <div>
-                <div className="font-mono-num text-lg font-bold text-[#C84B31]">
+                <div className="font-mono-num text-base sm:text-lg font-bold text-[#C84B31]">
                   {winner.ludoCaptures}
                 </div>
-                <div className="text-xs text-[#616762]">Captures</div>
+                <div className="text-[11px] sm:text-xs text-[#616762]">Captures</div>
               </div>
             </>
           ) : (
             <>
               <div>
-                <div className="font-mono-num text-lg font-bold text-[#1F2421]">
+                <div className="font-mono-num text-base sm:text-lg font-bold text-[#1F2421]">
                   {winner.turnsTaken}
                 </div>
-                <div className="text-xs text-[#616762]">Turns</div>
+                <div className="text-[11px] sm:text-xs text-[#616762]">Turns</div>
               </div>
               <div>
-                <div className="font-mono-num text-lg font-bold text-[#2F6B4F]">
+                <div className="font-mono-num text-base sm:text-lg font-bold text-[#2F6B4F]">
                   {winner.laddersClimbed}
                 </div>
-                <div className="text-xs text-[#616762]">Ladders</div>
+                <div className="text-[11px] sm:text-xs text-[#616762]">Ladders</div>
               </div>
               <div>
-                <div className="font-mono-num text-lg font-bold text-[#C84B31]">
+                <div className="font-mono-num text-base sm:text-lg font-bold text-[#C84B31]">
                   {winner.snakesSlid}
                 </div>
-                <div className="text-xs text-[#616762]">
+                <div className="text-[11px] sm:text-xs text-[#616762]">
                   {gameMode === 'slides' ? 'Slides' : 'Snakes'}
                 </div>
               </div>
@@ -190,7 +190,7 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
           )}
         </div>
 
-        <div className="mt-5 text-left">
+        <div className="mt-4 sm:mt-5 text-left">
           <h3 className="text-xs font-semibold text-[#616762] mb-2">
             Final Standings
           </h3>
@@ -211,11 +211,11 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
               return (
                 <div
                   key={p.id}
-                  className="flex items-center justify-between px-3 py-2 text-sm"
+                  className="flex items-center justify-between px-2.5 sm:px-3 py-2 text-xs sm:text-sm gap-2"
                 >
-                  <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
                     <span
-                      className={`font-mono-num text-xs font-bold w-8 shrink-0 ${
+                      className={`font-mono-num text-xs font-bold w-6 sm:w-8 shrink-0 ${
                         isFirst
                           ? 'text-[#9C6608]'
                           : isLoser
@@ -227,14 +227,14 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
                     </span>
                     <CharacterAvatar
                       characterId={p.characterId}
-                      size={28}
+                      className="w-6 h-6 sm:w-7 sm:h-7"
                       showCrown={isFirst}
                     />
                     <span className="font-medium text-[#1F2421] truncate">
                       {p.name}
                     </span>
                   </div>
-                  <div className="flex items-center gap-2 shrink-0 text-xs">
+                  <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 text-[11px] sm:text-xs">
                     <span
                       className={`font-semibold ${
                         isFirst
@@ -257,11 +257,11 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
           </div>
         </div>
 
-        <div className="mt-6 flex flex-col sm:flex-row gap-3">
+        <div className="mt-5 sm:mt-6 flex flex-col sm:flex-row gap-2.5 sm:gap-3">
           <button
             type="button"
             onClick={onPlayAgain}
-            className="flex-1 min-h-[44px] px-4 py-2.5 rounded-xl bg-[#2F6B4F] text-white text-sm font-semibold flex items-center justify-center gap-2 hover:bg-[#275A42] transition-colors whitespace-nowrap cursor-pointer"
+            className="flex-1 min-h-[42px] sm:min-h-[44px] px-4 py-2 sm:py-2.5 rounded-xl bg-[#2F6B4F] text-white text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 hover:bg-[#275A42] transition-colors whitespace-nowrap cursor-pointer"
           >
             <RotateCcw className="w-4 h-4 shrink-0" />
             <span>Play Again</span>
@@ -269,7 +269,7 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
           <button
             type="button"
             onClick={onChangePlayers}
-            className="flex-1 min-h-[44px] px-4 py-2.5 rounded-xl bg-[#EFECE3] text-[#1F2421] text-sm font-semibold flex items-center justify-center gap-2 hover:bg-[#E4DFD2] transition-colors whitespace-nowrap cursor-pointer"
+            className="flex-1 min-h-[42px] sm:min-h-[44px] px-4 py-2 sm:py-2.5 rounded-xl bg-[#EFECE3] text-[#1F2421] text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 hover:bg-[#E4DFD2] transition-colors whitespace-nowrap cursor-pointer"
           >
             <Users className="w-4 h-4 shrink-0" />
             <span>Change Players</span>

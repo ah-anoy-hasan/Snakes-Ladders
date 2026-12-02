@@ -111,8 +111,19 @@ function getPresetViews(
   const { width, depth } = getActiveBoardSpan(gameMode, totalSquares);
   const spanFactor = Math.max(width, depth) / 11.5;
   const aspectPullback =
-    aspect < 1.15 ? Math.min(1.9, 1.15 / Math.max(0.54, aspect)) : 1;
+    aspect < 1.15 ? Math.min(2.6, 1.18 / Math.max(0.42, aspect)) : 1;
   const scale = spanFactor * aspectPullback;
+
+  // Exact perspective projection math for FOV = 42deg so Top View fits the entire board
+  // inside narrow portrait mobile viewports as well as wide desktop screens.
+  const tanHalfV = Math.tan(THREE.MathUtils.degToRad(21));
+  const safeAspect = Math.max(0.35, aspect);
+  const halfW = (width + 0.9) * 0.5;
+  const halfD = (depth + 0.9) * 0.5;
+  const topMargin = aspect < 1 ? 1.07 : 1.15;
+  const topHeightForWidth = (halfW * topMargin) / (tanHalfV * safeAspect);
+  const topHeightForDepth = (halfD * topMargin) / tanHalfV;
+  const topHeight = Math.max(topHeightForWidth, topHeightForDepth);
 
   return {
     overview: {
@@ -120,7 +131,7 @@ function getPresetViews(
       target: [0, 0, 0.1 * spanFactor],
     },
     top: {
-      pos: [0, 17.6 * scale, 0.9 * scale],
+      pos: [0, topHeight, topHeight * 0.045],
       target: [0, 0, 0],
     },
   };
@@ -222,10 +233,11 @@ export const Board3DScene: React.FC<Board3DSceneProps> = ({
     onUserCameraControl,
   };
 
+  const ludoSelectableSig = ludoSelectableTokens.join(',');
   const cameraMoveActiveRef = useRef<boolean>(true);
   useEffect(() => {
     cameraMoveActiveRef.current = true;
-  }, [cameraPreset, cameraRecenterTick, totalSquares, gameMode]);
+  }, [cameraPreset, cameraRecenterTick, totalSquares, gameMode, ludoSelectableSig]);
 
   const actorsRef = useRef<Map<string, ActorAnimState>>(new Map());
   const npcsRef = useRef<
@@ -490,7 +502,7 @@ export const Board3DScene: React.FC<Board3DSceneProps> = ({
     const scene = new THREE.Scene();
     sceneRef.current = scene;
     scene.background = new THREE.Color('#DDD3C1');
-    scene.fog = new THREE.Fog(0xddd3c1, 30, 64);
+    scene.fog = new THREE.Fog(0xddd3c1, 60, 115);
 
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
     scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
@@ -500,7 +512,7 @@ export const Board3DScene: React.FC<Board3DSceneProps> = ({
     const initMode = propsRef.current.gameMode;
     const initTotalSquares = propsRef.current.totalSquares;
     const initViews = getPresetViews(initMode, initTotalSquares, initAspect);
-    const camera = new THREE.PerspectiveCamera(42, initAspect, 0.1, 140);
+    const camera = new THREE.PerspectiveCamera(42, initAspect, 0.1, 180);
     camera.position.set(...initViews.overview.pos);
 
     const controls = new OrbitControls(camera, renderer.domElement);
@@ -510,7 +522,7 @@ export const Board3DScene: React.FC<Board3DSceneProps> = ({
     controls.minPolarAngle = 0.12;
     controls.maxPolarAngle = Math.PI * 0.43;
     controls.minDistance = 4.5;
-    controls.maxDistance = 42;
+    controls.maxDistance = 75;
     controls.enablePan = true;
 
     const handleControlStart = () => {
@@ -871,6 +883,13 @@ export const Board3DScene: React.FC<Board3DSceneProps> = ({
                 npc.prisonerEndPos.x + perpX * sideGap,
                 BOARD_SURFACE_Y,
                 npc.prisonerEndPos.z + perpZ * sideGap
+              );
+            } else if (npcTaskNow.role === 'banker' && prisonerActor) {
+              npc.prisonerId = undefined;
+              npc.targetPos.set(
+                prisonerActor.model.root.position.x * 0.84,
+                0.025,
+                prisonerActor.model.root.position.z * 0.84
               );
             } else {
               npc.prisonerId = undefined;
@@ -1501,37 +1520,87 @@ export const Board3DScene: React.FC<Board3DSceneProps> = ({
       const currAspect = aspectRef.current;
       const followPullback =
         currAspect < 1.0 ? Math.min(1.45, 1.0 / Math.max(0.65, currAspect)) : 1;
+      const selectableNow = propsRef.current.ludoSelectableTokens;
 
       if (presetNow === 'follow' && activePlayer) {
-        let followActor: ActorAnimState | undefined;
-        if (modeNow === 'ludo') {
-          let bestIdx = 0;
-          let bestStep = -2;
-          activePlayer.ludoTokens.forEach((st, tIdx) => {
-            if (st < 56 && st > bestStep) {
-              bestStep = st;
-              bestIdx = tIdx;
-            }
-          });
-          followActor = actorsRef.current.get(`${activePlayer.id}:t${bestIdx}`);
-        } else {
-          followActor = actorsRef.current.get(activePlayer.id);
-        }
+        if (modeNow === 'ludo' && selectableNow.length >= 2) {
+          // Frame ALL movable Ludo tokens simultaneously (e.g. rolled 6 with 2-4 choices)
+          let minX = Infinity;
+          let maxX = -Infinity;
+          let minZ = Infinity;
+          let maxZ = -Infinity;
+          let countFound = 0;
 
-        if (followActor) {
-          _v1.copy(followActor.model.root.position);
-          controls.target.x = THREE.MathUtils.damp(controls.target.x, _v1.x, 6, dt);
-          controls.target.y = THREE.MathUtils.damp(controls.target.y, 0.35, 6, dt);
-          controls.target.z = THREE.MathUtils.damp(controls.target.z, _v1.z, 6, dt);
-          if (cameraMoveActiveRef.current) {
-            _v2.set(
-              _v1.x * 0.72,
-              8.6 * (0.88 + 0.12 * spanFactor) * followPullback,
-              _v1.z * 0.72 + 8.0 * (0.88 + 0.12 * spanFactor) * followPullback
-            );
-            camera.position.x = THREE.MathUtils.damp(camera.position.x, _v2.x, 5.5, dt);
-            camera.position.y = THREE.MathUtils.damp(camera.position.y, _v2.y, 5.5, dt);
-            camera.position.z = THREE.MathUtils.damp(camera.position.z, _v2.z, 5.5, dt);
+          for (const tIdx of selectableNow) {
+            const act = actorsRef.current.get(`${activePlayer.id}:t${tIdx}`);
+            if (!act) continue;
+            const p = act.model.root.position;
+            if (p.x < minX) minX = p.x;
+            if (p.x > maxX) maxX = p.x;
+            if (p.z < minZ) minZ = p.z;
+            if (p.z > maxZ) maxZ = p.z;
+            countFound += 1;
+          }
+
+          if (countFound >= 2) {
+            const cx = (minX + maxX) * 0.5;
+            const cz = (minZ + maxZ) * 0.5;
+            const halfX = (maxX - minX) * 0.5 + 1.5;
+            const halfZ = (maxZ - minZ) * 0.5 + 1.5;
+
+            const tanHalfV = Math.tan(THREE.MathUtils.degToRad(21));
+            const tanHalfH = tanHalfV * Math.max(0.4, currAspect);
+            const baseDist = 11.7 * (0.88 + 0.12 * spanFactor) * followPullback;
+            const fitXDist = (halfX * 1.24) / tanHalfH;
+            const fitZDist = (halfZ * 1.05) / tanHalfV;
+            const neededDist = Math.min(36, Math.max(baseDist, fitXDist, fitZDist));
+
+            controls.target.x = THREE.MathUtils.damp(controls.target.x, cx, 6, dt);
+            controls.target.y = THREE.MathUtils.damp(controls.target.y, 0.35, 6, dt);
+            controls.target.z = THREE.MathUtils.damp(controls.target.z, cz, 6, dt);
+
+            if (cameraMoveActiveRef.current) {
+              _v2.set(
+                cx * 0.62,
+                neededDist * 0.76,
+                cz * 0.62 + neededDist * 0.65
+              );
+              camera.position.x = THREE.MathUtils.damp(camera.position.x, _v2.x, 5.5, dt);
+              camera.position.y = THREE.MathUtils.damp(camera.position.y, _v2.y, 5.5, dt);
+              camera.position.z = THREE.MathUtils.damp(camera.position.z, _v2.z, 5.5, dt);
+            }
+          }
+        } else {
+          let followActor: ActorAnimState | undefined;
+          if (modeNow === 'ludo') {
+            let bestIdx = 0;
+            let bestStep = -2;
+            activePlayer.ludoTokens.forEach((st, tIdx) => {
+              if (st < 56 && st > bestStep) {
+                bestStep = st;
+                bestIdx = tIdx;
+              }
+            });
+            followActor = actorsRef.current.get(`${activePlayer.id}:t${bestIdx}`);
+          } else {
+            followActor = actorsRef.current.get(activePlayer.id);
+          }
+
+          if (followActor) {
+            _v1.copy(followActor.model.root.position);
+            controls.target.x = THREE.MathUtils.damp(controls.target.x, _v1.x, 6, dt);
+            controls.target.y = THREE.MathUtils.damp(controls.target.y, 0.35, 6, dt);
+            controls.target.z = THREE.MathUtils.damp(controls.target.z, _v1.z, 6, dt);
+            if (cameraMoveActiveRef.current) {
+              _v2.set(
+                _v1.x * 0.72,
+                8.6 * (0.88 + 0.12 * spanFactor) * followPullback,
+                _v1.z * 0.72 + 8.0 * (0.88 + 0.12 * spanFactor) * followPullback
+              );
+              camera.position.x = THREE.MathUtils.damp(camera.position.x, _v2.x, 5.5, dt);
+              camera.position.y = THREE.MathUtils.damp(camera.position.y, _v2.y, 5.5, dt);
+              camera.position.z = THREE.MathUtils.damp(camera.position.z, _v2.z, 5.5, dt);
+            }
           }
         }
       } else if (cameraMoveActiveRef.current && presetNow !== 'follow') {

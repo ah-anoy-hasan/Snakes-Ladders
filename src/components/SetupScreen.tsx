@@ -2,14 +2,20 @@ import React, { useEffect, useState } from 'react';
 import {
   Bot,
   Building2,
+  Check,
   Compass,
+  Copy,
   Flag,
+  Globe,
+  Lock,
   Minus,
   Play,
   Plus,
+  Share2,
   Shuffle,
   Sparkles,
   User,
+  Users,
 } from 'lucide-react';
 import {
   BOARD_SIZE_PRESETS,
@@ -20,9 +26,16 @@ import {
 } from '../data/board';
 import { getCharacterById, getCharacterPoolForMode } from '../data/characters';
 import { LUDO_COLORS, getLudoColorsForPlayerCount } from '../data/ludo';
-import { CharacterId, FinishRule, GameMode, PlayerConfig } from '../types/game';
+import {
+  CharacterId,
+  FinishRule,
+  GameMode,
+  OnlineRoomState,
+  PlayerConfig,
+} from '../types/game';
 import { sound } from '../utils/sound';
 import { CharacterAvatar } from './CharacterAvatar';
+import { getInviteUrlForRoom } from './OnlineModals';
 
 interface SetupScreenProps {
   gameMode: GameMode;
@@ -33,6 +46,12 @@ interface SetupScreenProps {
   monopolyStartingCash: number;
   monopolyFreeParkingPot: boolean;
   ludoTokensPerPlayer: number;
+  isOnlineMode: boolean;
+  onlineRoom: OnlineRoomState | null;
+  localClientId: string;
+  onToggleOnlineMode: (online: boolean) => void;
+  onJoinRoomCode: (roomId: string) => void;
+  onOpenInvite: () => void;
   onChangeGameMode: (mode: GameMode) => void;
   onChangeTotalSquares: (total: number) => void;
   onChangePlayerCount: (count: number) => void;
@@ -88,6 +107,12 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
   monopolyStartingCash,
   monopolyFreeParkingPot,
   ludoTokensPerPlayer,
+  isOnlineMode,
+  onlineRoom,
+  localClientId,
+  onToggleOnlineMode,
+  onJoinRoomCode,
+  onOpenInvite,
   onChangeGameMode,
   onChangeTotalSquares,
   onChangePlayerCount,
@@ -111,6 +136,10 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
   const ludoColors = getLudoColorsForPlayerCount(effectivePlayerCount);
   const characterPool = getCharacterPoolForMode(gameMode);
 
+  const isHost = !isOnlineMode || !onlineRoom || onlineRoom.hostClientId === localClientId;
+  const [joinCodeDraft, setJoinCodeDraft] = useState<string>('');
+  const [copiedQuick, setCopiedQuick] = useState<boolean>(false);
+
   const { cols, rows } = getBoardDimensions(totalSquares);
   const [customDraft, setCustomDraft] = useState<string>(String(totalSquares));
 
@@ -119,6 +148,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
   }, [totalSquares]);
 
   const commitCustomBlocks = () => {
+    if (!isHost) return;
     const parsed = parseInt(customDraft, 10);
     const clamped = clampTotalSquares(Number.isNaN(parsed) ? totalSquares : parsed);
     setCustomDraft(String(clamped));
@@ -131,55 +161,181 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
   const activeGameLabel =
     GAME_CARDS.find((g) => g.id === gameMode)?.title ?? 'Snakes & Ladders';
 
+  const handleQuickCopyLink = async () => {
+    if (!onlineRoom) return;
+    sound.playClick();
+    const url = getInviteUrlForRoom(onlineRoom.roomId);
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedQuick(true);
+      window.setTimeout(() => setCopiedQuick(false), 2200);
+    } catch {
+      onOpenInvite();
+    }
+  };
+
   return (
-    <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-8">
+    <div className="max-w-6xl mx-auto px-3 sm:px-6 py-4 sm:py-8">
       {/* Intro Banner */}
-      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-6 border-b border-[#E2DBCD]">
+      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-3 sm:gap-4 pb-4 sm:pb-6 border-b border-[#E2DBCD]">
         <div>
-          <p className="text-xs font-medium text-[#2F6B4F]">
+          <p className="text-[11px] sm:text-xs font-medium text-[#2F6B4F]">
             Classic Board Games · 3D Tabletop Collection
           </p>
           <h1
-            className="mt-1 font-display text-3xl sm:text-4xl font-bold text-[#1F2421] tracking-tight"
+            className="mt-1 font-display text-2xl sm:text-4xl font-bold text-[#1F2421] tracking-tight"
             style={{ textWrap: 'balance' }}
           >
             Choose a Game, Players &amp; 3D Characters
           </h1>
-          <p className="mt-2 text-sm sm:text-base text-[#5A605C] max-w-2xl">
-            Play Snakes &amp; Ladders, Slides &amp; Ladders, Monopoly, or Ludo in 3D with customizable player names, bots, and cute character figurines.
+          <p className="mt-1.5 sm:mt-2 text-xs sm:text-base text-[#5A605C] max-w-2xl">
+            Play locally or invite friends online with a shareable match link across Snakes &amp; Ladders, Slides &amp; Ladders, Monopoly, and Ludo.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 w-full lg:w-auto shrink-0">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3 w-full lg:w-auto shrink-0">
+          {!isOnlineMode && (
+            <button
+              type="button"
+              onClick={() => {
+                sound.playClick();
+                onUseCharacterNames();
+              }}
+              className="min-h-[40px] sm:min-h-[44px] px-3 sm:px-4 py-2 rounded-xl border border-[#D7CFC1] bg-[#FAF8F3] text-xs sm:text-sm font-medium text-[#3B423D] hover:bg-[#EFECE3] transition-colors flex items-center justify-center gap-1.5 sm:gap-2 whitespace-nowrap cursor-pointer"
+            >
+              <Shuffle className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+              <span>Fill Cute Names</span>
+            </button>
+          )}
           <button
             type="button"
-            onClick={() => {
-              sound.playClick();
-              onUseCharacterNames();
-            }}
-            className="min-h-[44px] px-4 py-2 rounded-xl border border-[#D7CFC1] bg-[#FAF8F3] text-sm font-medium text-[#3B423D] hover:bg-[#EFECE3] transition-colors flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
-          >
-            <Shuffle className="w-4 h-4 shrink-0" />
-            <span>Fill Cute Names</span>
-          </button>
-          <button
-            type="button"
+            disabled={!isHost}
             onClick={onStartGame}
-            className="flex-1 sm:flex-initial min-h-[44px] px-6 py-2.5 rounded-xl bg-[#2F6B4F] text-white text-sm font-semibold shadow-[0_3px_0_#1D4734] hover:bg-[#275A42] active:translate-y-0.5 transition-all flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
+            className="flex-1 sm:flex-initial min-h-[40px] sm:min-h-[44px] px-4 sm:px-6 py-2 sm:py-2.5 rounded-xl bg-[#2F6B4F] text-white text-xs sm:text-sm font-semibold shadow-[0_3px_0_#1D4734] hover:bg-[#275A42] active:translate-y-0.5 disabled:opacity-50 disabled:cursor-not-allowed transition-all flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
           >
-            <Play className="w-4 h-4 fill-current shrink-0" />
-            <span>Start Game</span>
+            <Play className="w-3.5 h-3.5 sm:w-4 sm:h-4 fill-current shrink-0" />
+            <span>{isHost ? 'Start Game' : 'Waiting for Host...'}</span>
           </button>
         </div>
       </div>
 
+      {/* Play Mode Bar: Local vs Online Multiplayer + Invite / Join */}
+      <div className="mt-4 rounded-2xl bg-[#FAF8F3] border border-[#E2DBCD] p-3 sm:p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <div
+            className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#ECE7DB]"
+            role="group"
+            aria-label="Play mode"
+          >
+            <button
+              type="button"
+              onClick={() => {
+                sound.playClick();
+                onToggleOnlineMode(false);
+              }}
+              aria-pressed={!isOnlineMode}
+              className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-all ${
+                !isOnlineMode
+                  ? 'bg-white text-[#1F2421] shadow-sm'
+                  : 'text-[#5A605C] hover:text-[#1F2421]'
+              }`}
+            >
+              <Users className="w-3.5 h-3.5" />
+              <span>Local / Pass &amp; Play</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                sound.playClick();
+                onToggleOnlineMode(true);
+              }}
+              aria-pressed={isOnlineMode}
+              className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-all ${
+                isOnlineMode
+                  ? 'bg-[#2F6B4F] text-white shadow-sm'
+                  : 'text-[#5A605C] hover:text-[#1F2421]'
+              }`}
+            >
+              <Globe className="w-3.5 h-3.5" />
+              <span>Online Multiplayer</span>
+            </button>
+          </div>
+
+          {isOnlineMode && onlineRoom && (
+            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+              <span className="px-2.5 py-1.5 rounded-lg bg-[#E8F3EC] border border-[#BFD9C9] font-mono-num font-bold text-[#1F563D]">
+                Room {onlineRoom.roomId} · {onlineRoom.connectedClientIds.length} online
+              </span>
+              <button
+                type="button"
+                onClick={handleQuickCopyLink}
+                className="min-h-[34px] px-2.5 py-1 rounded-lg bg-white border border-[#CFC5B4] text-xs font-bold text-[#141816] hover:bg-[#EFECE3] flex items-center gap-1 cursor-pointer"
+              >
+                {copiedQuick ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-[#2F6B4F]" />
+                    <span>Copied!</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5 text-[#2F6B4F]" />
+                    <span>Copy Invite Link</span>
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  sound.playClick();
+                  onOpenInvite();
+                }}
+                className="min-h-[34px] px-2.5 py-1 rounded-lg bg-[#2F6B4F] text-white text-xs font-bold hover:bg-[#275A42] flex items-center gap-1 cursor-pointer"
+              >
+                <Share2 className="w-3.5 h-3.5" />
+                <span>Invite</span>
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Join an existing Room by Code */}
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            const cleaned = joinCodeDraft.trim().toUpperCase();
+            if (cleaned.length >= 4) {
+              sound.playClick();
+              onJoinRoomCode(cleaned);
+            }
+          }}
+          className="flex items-center gap-1.5 w-full sm:w-auto"
+        >
+          <input
+            type="text"
+            maxLength={10}
+            value={joinCodeDraft}
+            onChange={(e) => setJoinCodeDraft(e.target.value.toUpperCase())}
+            placeholder="Room code..."
+            aria-label="Join room code"
+            className="flex-1 sm:w-32 min-h-[36px] px-2.5 py-1 rounded-xl bg-white border border-[#CFC5B4] font-mono-num text-xs font-bold text-[#141816] placeholder:font-sans placeholder:font-normal placeholder:text-[#9CA09B] focus:outline-none focus:border-[#2F6B4F]"
+          />
+          <button
+            type="submit"
+            disabled={joinCodeDraft.trim().length < 4}
+            className="min-h-[36px] px-3 py-1 rounded-xl bg-[#EFECE3] border border-[#CFC5B4] text-xs font-bold text-[#141816] hover:bg-[#E2DBCD] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap"
+          >
+            Join Room
+          </button>
+        </form>
+      </div>
+
       {/* 4-Game Selector Grid */}
-      <div className="mt-6">
-        <h2 className="text-xs font-semibold text-[#616762] mb-2.5">
+      <div className="mt-4 sm:mt-6">
+        <h2 className="text-xs font-semibold text-[#616762] mb-2">
           Select Board Game
         </h2>
         <div
-          className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"
+          className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3"
           role="radiogroup"
           aria-label="Select board game"
         >
@@ -192,30 +348,34 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
                 type="button"
                 role="radio"
                 aria-checked={selected}
+                disabled={!isHost}
                 onClick={() => {
+                  if (!isHost) return;
                   sound.playClick();
                   onChangeGameMode(card.id);
                 }}
-                className={`text-left rounded-2xl border p-4 transition-all cursor-pointer flex items-start gap-3 ${
+                className={`text-left rounded-xl sm:rounded-2xl border p-2.5 sm:p-4 transition-all flex flex-col sm:flex-row items-start gap-2 sm:gap-3 ${
+                  !isHost ? 'opacity-75 cursor-not-allowed ' : 'cursor-pointer '
+                }${
                   selected
                     ? 'bg-white border-[#2F6B4F] ring-2 ring-[#2F6B4F]/20 shadow-sm'
                     : 'bg-[#FAF8F3] border-[#E2DBCD] hover:bg-white hover:border-[#CFC5B3]'
                 }`}
               >
                 <div
-                  className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
+                  className={`w-8 h-8 sm:w-10 sm:h-10 rounded-lg sm:rounded-xl flex items-center justify-center shrink-0 transition-colors ${
                     selected
                       ? 'bg-[#2F6B4F] text-white'
                       : 'bg-[#ECE7DB] text-[#4C524E]'
                   }`}
                 >
-                  <Icon className="w-5 h-5" />
+                  <Icon className="w-4 h-4 sm:w-5 sm:h-5" />
                 </div>
                 <div className="min-w-0">
-                  <div className="text-sm font-bold text-[#1F2421] leading-snug">
+                  <div className="text-xs sm:text-sm font-bold text-[#1F2421] leading-snug">
                     {card.title}
                   </div>
-                  <div className="mt-0.5 text-xs text-[#616762] leading-snug">
+                  <div className="mt-0.5 text-[11px] sm:text-xs text-[#616762] leading-snug">
                     {card.subtitle}
                   </div>
                 </div>
@@ -226,10 +386,10 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
       </div>
 
       {/* Mode-Specific Controls Grid */}
-      <div className="mt-5 grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div className="mt-4 sm:mt-5 grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4">
         {/* Player Count Selector */}
-        <div className="rounded-2xl bg-[#FAF8F3] border border-[#E2DBCD] p-4 sm:p-5">
-          <div className="flex flex-col gap-3">
+        <div className="rounded-2xl bg-[#FAF8F3] border border-[#E2DBCD] p-3.5 sm:p-5">
+          <div className="flex flex-col gap-2.5 sm:gap-3">
             <div>
               <h2 className="text-sm font-semibold text-[#1F2421]">
                 Number of Players
@@ -251,12 +411,14 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
                   <button
                     key={count}
                     type="button"
+                    disabled={!isHost}
                     onClick={() => {
+                      if (!isHost) return;
                       sound.playClick();
                       onChangePlayerCount(count);
                     }}
                     aria-pressed={selected}
-                    className={`min-h-[40px] px-2 rounded-lg font-mono-num text-sm font-semibold transition-all cursor-pointer ${
+                    className={`min-h-[38px] sm:min-h-[40px] px-2 rounded-lg font-mono-num text-sm font-semibold transition-all disabled:opacity-65 disabled:cursor-not-allowed cursor-pointer ${
                       selected
                         ? 'bg-[#2F6B4F] text-white shadow-sm'
                         : 'text-[#4C524E] hover:text-[#1F2421] hover:bg-[#E2DBCD]/60'
@@ -272,8 +434,8 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
 
         {/* Game-Specific Rules Card */}
         {isSnakesOrSlides && (
-          <div className="rounded-2xl bg-[#FAF8F3] border border-[#E2DBCD] p-4 sm:p-5">
-            <div className="flex flex-col gap-3">
+          <div className="rounded-2xl bg-[#FAF8F3] border border-[#E2DBCD] p-3.5 sm:p-5">
+            <div className="flex flex-col gap-2.5 sm:gap-3">
               <div>
                 <h2 className="text-sm font-semibold text-[#1F2421]">
                   Square {totalSquares} Rule
@@ -301,12 +463,14 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
                     <button
                       key={opt.id}
                       type="button"
+                      disabled={!isHost}
                       onClick={() => {
+                        if (!isHost) return;
                         sound.playClick();
                         onChangeFinishRule(opt.id);
                       }}
                       aria-pressed={selected}
-                      className={`min-h-[40px] px-3 rounded-lg text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
+                      className={`min-h-[38px] sm:min-h-[40px] px-2 sm:px-3 rounded-lg text-xs font-semibold transition-all whitespace-nowrap disabled:opacity-65 disabled:cursor-not-allowed cursor-pointer ${
                         selected
                           ? 'bg-white text-[#1F2421] shadow-sm'
                           : 'text-[#5A605C] hover:text-[#1F2421]'
@@ -322,8 +486,8 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
         )}
 
         {isMonopoly && (
-          <div className="rounded-2xl bg-[#FAF8F3] border border-[#E2DBCD] p-4 sm:p-5">
-            <div className="flex flex-col gap-3">
+          <div className="rounded-2xl bg-[#FAF8F3] border border-[#E2DBCD] p-3.5 sm:p-5">
+            <div className="flex flex-col gap-2.5 sm:gap-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h2 className="text-sm font-semibold text-[#1F2421]">
@@ -335,7 +499,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
                   </p>
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div
                   className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#ECE7DB]"
                   role="group"
@@ -350,12 +514,14 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
                       <button
                         key={opt.val}
                         type="button"
+                        disabled={!isHost}
                         onClick={() => {
+                          if (!isHost) return;
                           sound.playClick();
                           onChangeMonopolyStartingCash(opt.val);
                         }}
                         aria-pressed={selected}
-                        className={`min-h-[40px] px-2 rounded-lg font-mono-num text-xs font-semibold transition-all cursor-pointer ${
+                        className={`min-h-[40px] px-2 rounded-lg font-mono-num text-xs font-semibold transition-all disabled:opacity-65 disabled:cursor-not-allowed cursor-pointer ${
                           selected
                             ? 'bg-[#2F6B4F] text-white shadow-sm'
                             : 'text-[#4C524E] hover:text-[#1F2421]'
@@ -380,12 +546,14 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
                       <button
                         key={String(opt.val)}
                         type="button"
+                        disabled={!isHost}
                         onClick={() => {
+                          if (!isHost) return;
                           sound.playClick();
                           onChangeMonopolyFreeParkingPot(opt.val);
                         }}
                         aria-pressed={selected}
-                        className={`min-h-[40px] px-2 rounded-lg text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
+                        className={`min-h-[40px] px-2 rounded-lg text-xs font-semibold transition-all whitespace-nowrap disabled:opacity-65 disabled:cursor-not-allowed cursor-pointer ${
                           selected
                             ? 'bg-white text-[#1F2421] shadow-sm'
                             : 'text-[#5A605C] hover:text-[#1F2421]'
@@ -402,8 +570,8 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
         )}
 
         {isLudo && (
-          <div className="rounded-2xl bg-[#FAF8F3] border border-[#E2DBCD] p-4 sm:p-5">
-            <div className="flex flex-col gap-3">
+          <div className="rounded-2xl bg-[#FAF8F3] border border-[#E2DBCD] p-3.5 sm:p-5">
+            <div className="flex flex-col gap-2.5 sm:gap-3">
               <div>
                 <h2 className="text-sm font-semibold text-[#1F2421]">
                   Tokens per Player
@@ -428,12 +596,14 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
                     <button
                       key={opt.count}
                       type="button"
+                      disabled={!isHost}
                       onClick={() => {
+                        if (!isHost) return;
                         sound.playClick();
                         onChangeLudoTokensPerPlayer(opt.count);
                       }}
                       aria-pressed={selected}
-                      className={`min-h-[40px] px-3 rounded-lg text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
+                      className={`min-h-[38px] sm:min-h-[40px] px-2 sm:px-3 rounded-lg text-[11px] sm:text-xs font-semibold transition-all whitespace-nowrap disabled:opacity-65 disabled:cursor-not-allowed cursor-pointer ${
                         selected
                           ? 'bg-[#2F6B4F] text-white shadow-sm'
                           : 'text-[#4C524E] hover:text-[#1F2421]'
@@ -450,7 +620,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
 
         {/* Total Blocks Selector (Snakes & Ladders / Slides & Ladders only) */}
         {isSnakesOrSlides && (
-          <div className="md:col-span-2 rounded-2xl bg-[#FAF8F3] border border-[#E2DBCD] p-4 sm:p-5">
+          <div className="md:col-span-2 rounded-2xl bg-[#FAF8F3] border border-[#E2DBCD] p-3.5 sm:p-5">
             <div className="flex flex-col gap-3">
               <div className="flex flex-wrap items-center justify-between gap-2.5">
                 <div>
@@ -467,13 +637,14 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
                   <button
                     type="button"
                     onClick={() => {
+                      if (!isHost) return;
                       const next = clampTotalSquares(totalSquares - 10);
                       if (next !== totalSquares) {
                         sound.playClick();
                         onChangeTotalSquares(next);
                       }
                     }}
-                    disabled={totalSquares <= MIN_TOTAL_SQUARES}
+                    disabled={!isHost || totalSquares <= MIN_TOTAL_SQUARES}
                     aria-label="Decrease blocks by 10"
                     className="w-10 h-10 sm:w-9 sm:h-9 rounded-lg border border-[#D7CFC1] bg-white flex items-center justify-center text-[#3B423D] hover:bg-[#EFECE3] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                   >
@@ -486,10 +657,12 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
                     id="custom-total-blocks"
                     type="number"
                     inputMode="numeric"
+                    disabled={!isHost}
                     min={MIN_TOTAL_SQUARES}
                     max={MAX_TOTAL_SQUARES}
                     value={customDraft}
                     onChange={(e) => {
+                      if (!isHost) return;
                       const val = e.target.value;
                       setCustomDraft(val);
                       const parsed = parseInt(val, 10);
@@ -508,18 +681,19 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
                         e.currentTarget.blur();
                       }
                     }}
-                    className="w-14 h-10 sm:h-9 px-1.5 rounded-lg border border-[#D7CFC1] bg-white text-center font-mono-num text-xs font-semibold text-[#1F2421] focus:outline-none focus:border-[#2F6B4F]"
+                    className="w-14 h-10 sm:h-9 px-1.5 rounded-lg border border-[#D7CFC1] bg-white text-center font-mono-num text-xs font-semibold text-[#1F2421] disabled:opacity-65 focus:outline-none focus:border-[#2F6B4F]"
                   />
                   <button
                     type="button"
                     onClick={() => {
+                      if (!isHost) return;
                       const next = clampTotalSquares(totalSquares + 10);
                       if (next !== totalSquares) {
                         sound.playClick();
                         onChangeTotalSquares(next);
                       }
                     }}
-                    disabled={totalSquares >= MAX_TOTAL_SQUARES}
+                    disabled={!isHost || totalSquares >= MAX_TOTAL_SQUARES}
                     aria-label="Increase blocks by 10"
                     className="w-10 h-10 sm:w-9 sm:h-9 rounded-lg border border-[#D7CFC1] bg-white flex items-center justify-center text-[#3B423D] hover:bg-[#EFECE3] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                   >
@@ -539,12 +713,14 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
                     <button
                       key={preset.value}
                       type="button"
+                      disabled={!isHost}
                       onClick={() => {
+                        if (!isHost) return;
                         sound.playClick();
                         onChangeTotalSquares(preset.value);
                       }}
                       aria-pressed={selected}
-                      className={`min-h-[40px] px-1.5 sm:px-2 rounded-lg font-mono-num text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
+                      className={`min-h-[40px] px-1.5 sm:px-2 rounded-lg font-mono-num text-xs font-semibold transition-all whitespace-nowrap disabled:opacity-65 disabled:cursor-not-allowed cursor-pointer ${
                         selected
                           ? 'bg-[#2F6B4F] text-white shadow-sm'
                           : 'text-[#4C524E] hover:text-[#1F2421] hover:bg-[#E2DBCD]/60'
@@ -568,7 +744,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
       </div>
 
       {/* Player Roster Grid */}
-      <div className="mt-6 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+      <div className="mt-4 sm:mt-6 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 sm:gap-4">
         {activePlayers.map((player, index) => {
           const activeCharId = isMonopoly
             ? player.monopolyCharacterId
@@ -577,55 +753,87 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
           const ludoColorId = isLudo ? ludoColors[index] : null;
           const ludoColorCfg = ludoColorId ? LUDO_COLORS[ludoColorId] : null;
 
+          const isMySeat = player.ownerClientId === localClientId;
+          const canEditSeat =
+            !isOnlineMode || isMySeat || (isHost && !player.ownerClientId);
+          const seatStatusLabel = isOnlineMode
+            ? isMySeat
+              ? 'You'
+              : player.isBot
+                ? 'Bot'
+                : player.ownerClientId
+                  ? player.ownerClientId === onlineRoom?.hostClientId
+                    ? 'Host'
+                    : 'Friend'
+                  : 'Open Seat'
+            : null;
+
           return (
             <div
               key={player.id}
-              className="rounded-2xl bg-[#FAF8F3] border border-[#E2DBCD] p-4 sm:p-5 flex flex-col justify-between transition-shadow hover:shadow-sm"
+              className={`rounded-2xl bg-[#FAF8F3] border p-3.5 sm:p-5 flex flex-col justify-between transition-shadow hover:shadow-sm ${
+                isMySeat ? 'border-[#2F6B4F] ring-1 ring-[#2F6B4F]/25' : 'border-[#E2DBCD]'
+              }`}
             >
               <div>
-                <div className="flex items-start gap-3.5">
+                <div className="flex items-start gap-2.5 sm:gap-3.5">
                   <CharacterAvatar
                     characterId={activeCharId}
-                    size={60}
+                    className="w-11 h-11 sm:w-[60px] sm:h-[60px]"
                     isActive
                   />
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-[#616762] truncate">
+                      <span className="text-[11px] sm:text-xs font-semibold text-[#616762] truncate">
                         Player {index + 1} · {char.name}
                         {ludoColorCfg ? ` · ${ludoColorCfg.label} Yard` : ` (${char.species})`}
                       </span>
-                      {index > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            sound.playClick();
-                            onToggleBot(index);
-                          }}
-                          title={
-                            player.isBot
-                              ? 'Switch to Human player'
-                              : 'Switch to Computer Bot'
-                          }
-                          className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                            player.isBot
-                              ? 'bg-[#EAE5D9] text-[#2F6B4F]'
-                              : 'text-[#616762] hover:bg-[#ECE7DB] hover:text-[#1F2421]'
-                          }`}
-                        >
-                          {player.isBot ? (
-                            <>
-                              <Bot className="w-3.5 h-3.5" />
-                              <span>Bot</span>
-                            </>
-                          ) : (
-                            <>
-                              <User className="w-3.5 h-3.5" />
-                              <span>Human</span>
-                            </>
-                          )}
-                        </button>
-                      )}
+                      <div className="flex items-center gap-1 shrink-0">
+                        {seatStatusLabel && (
+                          <span
+                            className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold ${
+                              isMySeat
+                                ? 'bg-[#E8F3EC] text-[#1F563D]'
+                                : player.ownerClientId
+                                  ? 'bg-[#EAE5D9] text-[#2C332F]'
+                                  : 'bg-[#F4F0E7] text-[#616762]'
+                            }`}
+                          >
+                            {seatStatusLabel}
+                          </span>
+                        )}
+                        {index > 0 && (!isOnlineMode || (!player.ownerClientId && isHost)) && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              sound.playClick();
+                              onToggleBot(index);
+                            }}
+                            title={
+                              player.isBot
+                                ? 'Switch to Human player'
+                                : 'Switch to Computer Bot'
+                            }
+                            className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] sm:text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                              player.isBot
+                                ? 'bg-[#EAE5D9] text-[#2F6B4F]'
+                                : 'text-[#616762] hover:bg-[#ECE7DB] hover:text-[#1F2421]'
+                            }`}
+                          >
+                            {player.isBot ? (
+                              <>
+                                <Bot className="w-3.5 h-3.5" />
+                                <span>Bot</span>
+                              </>
+                            ) : (
+                              <>
+                                <User className="w-3.5 h-3.5" />
+                                <span>Human</span>
+                              </>
+                            )}
+                          </button>
+                        )}
+                      </div>
                     </div>
 
                     <label htmlFor={`player-name-${index}`} className="sr-only">
@@ -635,20 +843,25 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
                       id={`player-name-${index}`}
                       type="text"
                       maxLength={18}
+                      disabled={!canEditSeat}
                       value={player.name}
                       onChange={(e) => onUpdatePlayerName(index, e.target.value)}
-                      placeholder={`Player ${index + 1}`}
-                      className="mt-1.5 w-full min-h-[42px] px-3 py-2 rounded-xl bg-white border border-[#D7CFC1] text-sm font-semibold text-[#1F2421] placeholder:text-[#9CA09B] focus:outline-none focus:border-[#2F6B4F] focus:ring-2 focus:ring-[#2F6B4F]/15"
+                      placeholder={
+                        isOnlineMode && !player.ownerClientId && !player.isBot
+                          ? 'Waiting for friend via link...'
+                          : `Player ${index + 1}`
+                      }
+                      className="mt-1.5 w-full min-h-[38px] sm:min-h-[42px] px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl bg-white border border-[#D7CFC1] text-sm font-semibold text-[#1F2421] placeholder:text-[#9CA09B] disabled:bg-[#F3EFE7] disabled:text-[#5A605C] focus:outline-none focus:border-[#2F6B4F] focus:ring-2 focus:ring-[#2F6B4F]/15"
                     />
                   </div>
                 </div>
 
                 {/* Character Picker */}
-                <div className="mt-4 pt-3.5 border-t border-[#ECE6DA]">
-                  <p className="text-xs font-medium text-[#616762] mb-2">
+                <div className="mt-3 sm:mt-4 pt-3 border-t border-[#ECE6DA]">
+                  <p className="text-[11px] sm:text-xs font-medium text-[#616762] mb-2">
                     {isMonopoly ? 'Choose 3D Human Character' : 'Choose 3D Character'}
                   </p>
-                  <div className="grid grid-cols-4 gap-2">
+                  <div className="grid grid-cols-4 gap-1.5 sm:gap-2">
                     {characterPool.map((option, charIdx) => {
                       const isPickedByThis = activeCharId === option.id;
                       const takenByIdx = activePlayers.findIndex((p, idx) => {
@@ -657,39 +870,65 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
                           : p.characterId;
                         return idx !== index && otherCharId === option.id;
                       });
+                      const takenPlayer =
+                        takenByIdx !== -1 ? activePlayers[takenByIdx] : null;
+                      const isLockedOnline = Boolean(
+                        isOnlineMode &&
+                          takenPlayer &&
+                          (takenPlayer.ownerClientId || takenPlayer.isBot)
+                      );
                       const isTakenByOther = takenByIdx !== -1;
 
                       return (
                         <button
                           key={option.id}
                           type="button"
+                          disabled={!canEditSeat || isLockedOnline}
                           onClick={() => {
+                            if (!canEditSeat || isLockedOnline) return;
                             sound.playCharacterPick(charIdx);
                             onSelectCharacter(index, option.id);
                           }}
                           title={
-                            isTakenByOther
-                              ? `${option.name} (${option.species}) — click to swap with Player ${takenByIdx + 1}`
-                              : `${option.name} (${option.species})`
+                            isLockedOnline
+                              ? `${option.name} is already taken by ${takenPlayer?.name}`
+                              : isTakenByOther
+                                ? `${option.name} (${option.species}) — click to swap with Player ${takenByIdx + 1}`
+                                : `${option.name} (${option.species})`
                           }
                           aria-label={`Select ${option.name} for Player ${index + 1}`}
                           aria-pressed={isPickedByThis}
-                          className={`relative flex flex-col items-center justify-center py-2 px-1 rounded-xl border transition-all cursor-pointer ${
+                          className={`relative flex flex-col items-center justify-center py-1.5 px-0.5 sm:py-2 sm:px-1 rounded-xl border transition-all ${
+                            !canEditSeat || isLockedOnline
+                              ? 'cursor-not-allowed '
+                              : 'cursor-pointer '
+                          }${
                             isPickedByThis
                               ? 'bg-white border-[#2F6B4F] ring-2 ring-[#2F6B4F]/20 shadow-xs'
-                              : isTakenByOther
-                                ? 'bg-[#F1EDE4]/70 border-transparent opacity-55 hover:opacity-90 hover:border-[#D7CFC1]'
-                                : 'bg-[#F4F0E7] border-transparent hover:bg-white hover:border-[#D7CFC1]'
+                              : isLockedOnline
+                                ? 'bg-[#EFECE3]/65 border-transparent opacity-45'
+                                : isTakenByOther
+                                  ? 'bg-[#F1EDE4]/70 border-transparent opacity-60 hover:opacity-90 hover:border-[#D7CFC1]'
+                                  : 'bg-[#F4F0E7] border-transparent hover:bg-white hover:border-[#D7CFC1]'
                           }`}
                         >
-                          <CharacterAvatar characterId={option.id} size={34} />
-                          <span className="mt-1 text-[11px] font-medium text-[#3B423D] truncate max-w-full">
+                          <CharacterAvatar
+                            characterId={option.id}
+                            className="w-7 h-7 sm:w-[34px] sm:h-[34px]"
+                          />
+                          <span className="mt-1 text-[10px] sm:text-[11px] font-medium text-[#3B423D] truncate max-w-full">
                             {option.name}
                           </span>
-                          {isTakenByOther && (
-                            <span className="absolute top-1 right-1 text-[9px] font-mono-num font-bold text-[#616762]">
-                              P{takenByIdx + 1}
+                          {isLockedOnline ? (
+                            <span className="absolute top-0.5 right-1 inline-flex items-center gap-0.5 text-[8px] font-bold text-[#7A3107]">
+                              <Lock className="w-2.5 h-2.5" />
                             </span>
+                          ) : (
+                            isTakenByOther && (
+                              <span className="absolute top-0.5 right-1 text-[9px] font-mono-num font-bold text-[#616762]">
+                                P{takenByIdx + 1}
+                              </span>
+                            )
                           )}
                         </button>
                       );
@@ -703,16 +942,20 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
       </div>
 
       {/* Bottom Start CTA */}
-      <div className="mt-7 flex justify-center">
+      <div className="mt-5 sm:mt-7 flex justify-center">
         <button
           type="button"
+          disabled={!isHost}
           onClick={onStartGame}
-          className="w-full sm:w-auto min-h-[48px] px-6 sm:px-8 py-3 rounded-xl bg-[#2F6B4F] text-white text-sm sm:text-base font-semibold shadow-[0_4px_0_#1D4734] hover:bg-[#275A42] active:translate-y-0.5 transition-all flex items-center justify-center gap-2.5 cursor-pointer"
+          className="w-full sm:w-auto min-h-[44px] sm:min-h-[48px] px-4 sm:px-8 py-2.5 sm:py-3 rounded-xl bg-[#2F6B4F] text-white text-xs sm:text-base font-semibold shadow-[0_4px_0_#1D4734] hover:bg-[#275A42] active:translate-y-0.5 disabled:opacity-50 disabled:cursor-not-allowed transition-all flex items-center justify-center gap-2 cursor-pointer"
         >
           <Play className="w-4 h-4 fill-current shrink-0" />
           <span className="truncate">
-            Start {effectivePlayerCount}-Player {activeGameLabel}
-            {isSnakesOrSlides ? ` · ${totalSquares} Blocks` : ''}
+            {isHost
+              ? `Start ${effectivePlayerCount}-Player ${activeGameLabel}${
+                  isSnakesOrSlides ? ` · ${totalSquares} Blocks` : ''
+                }`
+              : `Waiting for Host to start ${activeGameLabel}...`}
           </span>
         </button>
       </div>

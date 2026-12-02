@@ -162,7 +162,7 @@ export const MonopolyTradeModal: React.FC<MonopolyTradeModalProps> = ({
       );
     }
     return (
-      <div className="space-y-1.5 max-h-40 overflow-y-auto pr-0.5">
+      <div className="space-y-1.5 max-h-28 sm:max-h-40 overflow-y-auto pr-0.5">
         {spaces.map((sp) => {
           const isPicked = selected.includes(sp.index);
           const own = ownership[sp.index];
@@ -219,13 +219,13 @@ export const MonopolyTradeModal: React.FC<MonopolyTradeModalProps> = ({
       aria-modal="true"
       aria-labelledby="trade-modal-title"
     >
-      <div className="w-full max-w-2xl max-h-[92dvh] overflow-y-auto rounded-2xl bg-[#FFFDF9] border-2 border-[#CFC5B4] shadow-2xl p-4 sm:p-5">
-        <div className="flex items-center justify-between gap-3 pb-3 border-b border-[#E6DFD2]">
-          <div className="flex items-center gap-2">
-            <ArrowLeftRight className="w-5 h-5 text-[#2F6B4F]" />
+      <div className="w-full max-w-2xl max-h-[92dvh] overflow-y-auto rounded-2xl bg-[#FFFDF9] border-2 border-[#CFC5B4] shadow-2xl p-3.5 sm:p-5">
+        <div className="flex items-center justify-between gap-2 pb-2.5 sm:pb-3 border-b border-[#E6DFD2]">
+          <div className="flex items-center gap-2 min-w-0">
+            <ArrowLeftRight className="w-4 h-4 sm:w-5 sm:h-5 text-[#2F6B4F] shrink-0" />
             <h2
               id="trade-modal-title"
-              className="font-display text-lg sm:text-xl font-bold text-[#141816]"
+              className="font-display text-base sm:text-xl font-bold text-[#141816] truncate"
             >
               {humanReviewing
                 ? `Review Trade · ${partner.name}`
@@ -239,9 +239,9 @@ export const MonopolyTradeModal: React.FC<MonopolyTradeModalProps> = ({
               onClose();
             }}
             aria-label="Close trade"
-            className="w-10 h-10 rounded-lg flex items-center justify-center text-[#5A605C] hover:bg-[#EFECE3] hover:text-[#141816] cursor-pointer"
+            className="w-8 h-8 sm:w-10 sm:h-10 rounded-lg flex items-center justify-center text-[#5A605C] hover:bg-[#EFECE3] hover:text-[#141816] cursor-pointer shrink-0"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4 sm:w-5 sm:h-5" />
           </button>
         </div>
 
@@ -349,10 +349,10 @@ export const MonopolyTradeModal: React.FC<MonopolyTradeModalProps> = ({
           <>
             {/* Partner Selector */}
             <div className="mt-3">
-              <div className="text-xs font-bold text-[#3B423D] mb-1.5">
+              <div className="text-[11px] sm:text-xs font-bold text-[#3B423D] mb-1.5">
                 Trade Partner
               </div>
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-wrap gap-1.5 sm:gap-2">
                 {partners.map((p) => {
                   const selected = p.id === partner.id;
                   return (
@@ -360,13 +360,13 @@ export const MonopolyTradeModal: React.FC<MonopolyTradeModalProps> = ({
                       key={p.id}
                       type="button"
                       onClick={() => handleSelectPartner(p.id)}
-                      className={`min-h-[40px] px-3 py-1.5 rounded-xl border flex items-center gap-2 text-xs font-bold transition-colors cursor-pointer ${
+                      className={`min-h-[34px] sm:min-h-[40px] px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-xl border flex items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-bold transition-colors cursor-pointer ${
                         selected
                           ? 'bg-[#F0F7F3] border-[#2F6B4F] text-[#141816]'
                           : 'bg-white border-[#DDD6C8] text-[#3B423D] hover:bg-[#FAF8F3]'
                       }`}
                     >
-                      <CharacterAvatar characterId={p.characterId} size={22} />
+                      <CharacterAvatar characterId={p.characterId} size={20} />
                       <span>{p.name}</span>
                       <span className="font-mono-num text-[#1F563D]">
                         ${p.cash.toLocaleString()}
@@ -378,9 +378,9 @@ export const MonopolyTradeModal: React.FC<MonopolyTradeModalProps> = ({
             </div>
 
             {/* Two-Column Offer Builder */}
-            <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="mt-3 sm:mt-4 grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3">
               {/* Left: You Offer */}
-              <div className="rounded-xl bg-[#FAF8F3] border border-[#DDD6C8] p-3 space-y-2.5">
+              <div className="rounded-xl bg-[#FAF8F3] border border-[#DDD6C8] p-2.5 sm:p-3 space-y-2 sm:space-y-2.5">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-extrabold text-[#141816]">
                     You Offer ({activePlayer.name})
@@ -462,7 +462,7 @@ export const MonopolyTradeModal: React.FC<MonopolyTradeModalProps> = ({
               </div>
 
               {/* Right: You Request */}
-              <div className="rounded-xl bg-[#FAF8F3] border border-[#DDD6C8] p-3 space-y-2.5">
+              <div className="rounded-xl bg-[#FAF8F3] border border-[#DDD6C8] p-2.5 sm:p-3 space-y-2 sm:space-y-2.5">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-extrabold text-[#141816]">
                     You Request ({partner.name})
@@ -566,14 +566,14 @@ export const MonopolyTradeModal: React.FC<MonopolyTradeModalProps> = ({
               </div>
             )}
 
-            <div className="mt-4 pt-3 border-t border-[#E6DFD2] flex items-center justify-end gap-2">
+            <div className="mt-3 sm:mt-4 pt-3 border-t border-[#E6DFD2] flex items-center justify-end gap-2">
               <button
                 type="button"
                 onClick={() => {
                   sound.playClick();
                   onClose();
                 }}
-                className="min-h-[42px] px-4 py-2 rounded-xl bg-[#EFECE3] border border-[#CFC5B4] text-xs font-bold text-[#141816] hover:bg-[#E2DBCD] cursor-pointer"
+                className="min-h-[38px] sm:min-h-[42px] px-3 sm:px-4 py-1.5 sm:py-2 rounded-xl bg-[#EFECE3] border border-[#CFC5B4] text-xs font-bold text-[#141816] hover:bg-[#E2DBCD] cursor-pointer"
               >
                 Cancel
               </button>
@@ -581,7 +581,7 @@ export const MonopolyTradeModal: React.FC<MonopolyTradeModalProps> = ({
                 type="button"
                 disabled={!hasAnyItem || !initiatorAffordable || !partnerAffordable}
                 onClick={handlePropose}
-                className="min-h-[42px] px-5 py-2 rounded-xl bg-[#2F6B4F] text-white text-xs font-bold hover:bg-[#275A42] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
+                className="min-h-[38px] sm:min-h-[42px] px-4 sm:px-5 py-1.5 sm:py-2 rounded-xl bg-[#2F6B4F] text-white text-xs font-bold hover:bg-[#275A42] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
               >
                 {partner.isBot ? `Propose to ${partner.name}` : `Send Offer to ${partner.name}`}
               </button>
