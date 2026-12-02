@@ -1,6 +1,6 @@
 {
-  "name": "Snakes & Ladders Tabletop",
-  "description": "A cozy 2 to 6 player Snakes and Ladders board game with customizable cute character tokens and player names.",
+  "name": "Classic Board Games",
+  "description": "A 3D tabletop collection featuring Snakes & Ladders, Slides & Ladders, Monopoly, and Ludo for 2 to 6 players with cute 3D characters.",
   "requestFramePermissions": [],
   "majorCapabilities": []
 }

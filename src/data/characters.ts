@@ -83,6 +83,95 @@ export const CHARACTERS: CharacterDef[] = [
   },
 ];
 
+export const HUMAN_CHARACTERS: CharacterDef[] = [
+  {
+    id: 'tycoon',
+    name: 'Penny',
+    species: 'Mayor & Banker',
+    suggestedPlayerName: 'Penny',
+    accentColor: '#2E7D5B',
+    bgTint: '#E9F5EF',
+    ringColor: '#439973',
+    textColor: '#194E37',
+  },
+  {
+    id: 'artist',
+    name: 'Leo',
+    species: 'Beret Painter',
+    suggestedPlayerName: 'Leo',
+    accentColor: '#D96B27',
+    bgTint: '#FDF1E8',
+    ringColor: '#EA8342',
+    textColor: '#8A3B0C',
+  },
+  {
+    id: 'baker',
+    name: 'Coco',
+    species: 'Pastry Chef',
+    suggestedPlayerName: 'Coco',
+    accentColor: '#D95D76',
+    bgTint: '#FCECEF',
+    ringColor: '#E57A90',
+    textColor: '#8E293E',
+  },
+  {
+    id: 'captain',
+    name: 'Finn',
+    species: 'Harbor Captain',
+    suggestedPlayerName: 'Finn',
+    accentColor: '#2B6CB0',
+    bgTint: '#EAF2FA',
+    ringColor: '#5688BF',
+    textColor: '#1E436B',
+  },
+  {
+    id: 'inventor',
+    name: 'Nova',
+    species: 'Gadget Maker',
+    suggestedPlayerName: 'Nova',
+    accentColor: '#C48A12',
+    bgTint: '#FCF5E1',
+    ringColor: '#DFA425',
+    textColor: '#754F05',
+  },
+  {
+    id: 'gardener',
+    name: 'Willow',
+    species: 'Botanist',
+    suggestedPlayerName: 'Willow',
+    accentColor: '#6D549E',
+    bgTint: '#F1EDF8',
+    ringColor: '#876DB8',
+    textColor: '#412E66',
+  },
+  {
+    id: 'skater',
+    name: 'Kai',
+    species: 'City Courier',
+    suggestedPlayerName: 'Kai',
+    accentColor: '#3D5258',
+    bgTint: '#ECEFF0',
+    ringColor: '#5B747B',
+    textColor: '#243236',
+  },
+  {
+    id: 'scholar',
+    name: 'Arthur',
+    species: 'Professor',
+    suggestedPlayerName: 'Arthur',
+    accentColor: '#8C5A3C',
+    bgTint: '#F5EDE8',
+    ringColor: '#A67252',
+    textColor: '#573420',
+  },
+];
+
+export const ALL_CHARACTERS: CharacterDef[] = [...CHARACTERS, ...HUMAN_CHARACTERS];
+
+export function getCharacterPoolForMode(mode: string): CharacterDef[] {
+  return mode === 'monopoly' ? HUMAN_CHARACTERS : CHARACTERS;
+}
+
 export function getCharacterById(id: CharacterId): CharacterDef {
-  return CHARACTERS.find((c) => c.id === id) ?? CHARACTERS[0];
+  return ALL_CHARACTERS.find((c) => c.id === id) ?? CHARACTERS[0];
 }

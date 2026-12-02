@@ -443,6 +443,169 @@ class SoundEngine {
       osc.stop(t + dur + 0.02);
     });
   }
+
+  /**
+   * Crisp cash register / coin chime for Monopoly buying or collecting money
+   */
+  public playCash() {
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [987.77, 1318.51].forEach((freq, i) => {
+      const t = now + i * 0.065;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.11, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.24);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.25);
+    });
+  }
+
+  /**
+   * Descending coin-pay tone when paying rent or taxes in Monopoly
+   */
+  public playRent() {
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [523.25, 392.0].forEach((freq, i) => {
+      const t = now + i * 0.08;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.11, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.2);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.22);
+    });
+  }
+
+  /**
+   * Crisp wooden mallet thud + bright chime for building a house/hotel
+   */
+  public playBuildHouse() {
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const knock = ctx.createOscillator();
+    const kGain = ctx.createGain();
+    knock.type = 'triangle';
+    knock.frequency.setValueAtTime(220, now);
+    knock.frequency.exponentialRampToValueAtTime(110, now + 0.07);
+    kGain.gain.setValueAtTime(0.13, now);
+    kGain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+    knock.connect(kGain);
+    kGain.connect(ctx.destination);
+    knock.start(now);
+    knock.stop(now + 0.09);
+
+    const chime = ctx.createOscillator();
+    const cGain = ctx.createGain();
+    chime.type = 'sine';
+    chime.frequency.setValueAtTime(880, now + 0.05);
+    cGain.gain.setValueAtTime(0.09, now + 0.05);
+    cGain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+    chime.connect(cGain);
+    cGain.connect(ctx.destination);
+    chime.start(now + 0.05);
+    chime.stop(now + 0.25);
+  }
+
+  /**
+   * Soft paper snap for drawing Chance / Community Chest cards
+   */
+  public playCardFlip() {
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const noise = ctx.createBufferSource();
+    noise.buffer = this.getNoiseBuffer(ctx);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(1600, now);
+    filter.Q.setValueAtTime(1.5, now);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.08, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+    noise.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    noise.start(now);
+    noise.stop(now + 0.1);
+  }
+
+  /**
+   * Low iron-clank chord when sent to Jail
+   */
+  public playJail() {
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [330, 220, 165].forEach((freq, i) => {
+      const t = now + i * 0.09;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.11, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.24);
+    });
+  }
+
+  /**
+   * Playful springy bonk when capturing an opponent token in Ludo
+   */
+  public playCapture() {
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(640, now);
+    osc.frequency.exponentialRampToValueAtTime(210, now + 0.14);
+    osc.frequency.exponentialRampToValueAtTime(480, now + 0.24);
+    gain.gain.setValueAtTime(0.13, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.28);
+  }
+
+  /**
+   * Sparkly ascending triad when a Ludo token reaches the center home
+   */
+  public playTokenHome() {
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [587.33, 739.99, 880, 1174.66].forEach((freq, i) => {
+      const t = now + i * 0.065;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.11, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.3);
+    });
+  }
 }
 
 export const sound = new SoundEngine();

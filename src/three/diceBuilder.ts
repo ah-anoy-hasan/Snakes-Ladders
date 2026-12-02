@@ -98,19 +98,30 @@ export function getTargetEulerForDiceFace(value: number): THREE.Euler {
 export interface BuiltDice3D {
   root: THREE.Group;
   mesh: THREE.Mesh;
+  meshes: THREE.Mesh[];
   dispose: () => void;
 }
 
-export function buildDice3D(maxAnisotropy: number): BuiltDice3D {
+export function buildDice3D(
+  maxAnisotropy: number,
+  diceCount: 1 | 2 = 1
+): BuiltDice3D {
   const root = new THREE.Group();
+  const isDual = diceCount === 2;
   // Dice rests on a decorative corner tray pad near front-right of board
-  const trayGeo = new THREE.CylinderGeometry(0.95, 1.02, 0.14, 32);
+  const trayRadius = isDual ? 1.24 : 0.95;
+  const trayGeo = new THREE.CylinderGeometry(trayRadius, trayRadius + 0.08, 0.14, 32);
   const trayMat = new THREE.MeshStandardMaterial({
     color: '#6B4626',
     roughness: 0.55,
     metalness: 0.08,
   });
-  const trayFeltGeo = new THREE.CylinderGeometry(0.84, 0.84, 0.02, 32);
+  const trayFeltGeo = new THREE.CylinderGeometry(
+    trayRadius - 0.11,
+    trayRadius - 0.11,
+    0.02,
+    32
+  );
   const trayFeltMat = new THREE.MeshStandardMaterial({
     color: '#2F6B4F',
     roughness: 0.9,
@@ -139,13 +150,27 @@ export function buildDice3D(maxAnisotropy: number): BuiltDice3D {
       })
   );
 
-  const dieSize = 0.82;
+  const dieSize = isDual ? 0.72 : 0.82;
   const dieGeo = new THREE.BoxGeometry(dieSize, dieSize, dieSize);
-  const mesh = new THREE.Mesh(dieGeo, faceMaterials);
-  mesh.position.set(0, 0.19, 0);
-  mesh.castShadow = true;
-  mesh.receiveShadow = true;
-  root.add(mesh);
+  const meshes: THREE.Mesh[] = [];
+
+  if (isDual) {
+    [-0.46, 0.46].forEach((offsetX, idx) => {
+      const m = new THREE.Mesh(dieGeo, faceMaterials);
+      m.position.set(offsetX, 0.16, idx === 0 ? -0.14 : 0.14);
+      m.castShadow = true;
+      m.receiveShadow = true;
+      root.add(m);
+      meshes.push(m);
+    });
+  } else {
+    const m = new THREE.Mesh(dieGeo, faceMaterials);
+    m.position.set(0, 0.19, 0);
+    m.castShadow = true;
+    m.receiveShadow = true;
+    root.add(m);
+    meshes.push(m);
+  }
 
   const dispose = () => {
     trayGeo.dispose();
@@ -157,5 +182,5 @@ export function buildDice3D(maxAnisotropy: number): BuiltDice3D {
     textures.forEach((t) => t.dispose());
   };
 
-  return { root, mesh, dispose };
+  return { root, mesh: meshes[0], meshes, dispose };
 }

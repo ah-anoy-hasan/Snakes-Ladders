@@ -77,11 +77,11 @@ function createTileTexture(
   }
 
   ctx.fillStyle =
-    square === totalSquares ? '#7D4E04' : square === 1 ? '#1F5239' : '#3E433F';
-  ctx.font = '700 54px "JetBrains Mono", monospace';
+    square === totalSquares ? '#6B4102' : square === 1 ? '#143D29' : '#171C18';
+  ctx.font = '800 62px "JetBrains Mono", monospace';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
-  ctx.fillText(String(square), 20, 16);
+  ctx.fillText(String(square), 18, 14);
 
   if (connection) {
     ctx.fillStyle = connection.type === 'ladder' ? '#2F6B4F' : '#C84B31';
@@ -486,7 +486,7 @@ export function buildBoard3D(
   const textures: THREE.Texture[] = [];
 
   // 1. Rich matte tabletop studio floor plane
-  const tableGeo = new THREE.CircleGeometry(42, 64);
+  const tableGeo = new THREE.CircleGeometry(75, 64);
   tableGeo.rotateX(-Math.PI / 2);
   const tableMat = new THREE.MeshStandardMaterial({
     color: '#C7B8A1',

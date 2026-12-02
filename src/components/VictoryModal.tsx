@@ -1,7 +1,8 @@
 import React from 'react';
 import { RotateCcw, Users } from 'lucide-react';
 import { getCharacterById } from '../data/characters';
-import { GameMode, Player } from '../types/game';
+import { calculateNetWorth } from '../data/monopoly';
+import { GameMode, MonopolyOwnership, Player } from '../types/game';
 import { CharacterAvatar } from './CharacterAvatar';
 
 interface VictoryModalProps {
@@ -9,6 +10,7 @@ interface VictoryModalProps {
   totalSquares: number;
   winner: Player;
   players: Player[];
+  monopolyOwnership?: Record<number, MonopolyOwnership>;
   onPlayAgain: () => void;
   onChangePlayers: () => void;
 }
@@ -20,11 +22,19 @@ function formatOrdinal(n: number): string {
   return `${n}th`;
 }
 
+const MODE_LABELS: Record<GameMode, string> = {
+  snakes: 'Snakes & Ladders',
+  slides: 'Slides & Ladders',
+  monopoly: 'Monopoly',
+  ludo: 'Ludo',
+};
+
 export const VictoryModal: React.FC<VictoryModalProps> = ({
   gameMode,
   totalSquares,
   winner,
   players,
+  monopolyOwnership = {},
   onPlayAgain,
   onChangePlayers,
 }) => {
@@ -33,8 +43,29 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
     const rankA = a.finishRank ?? players.length;
     const rankB = b.finishRank ?? players.length;
     if (rankA !== rankB) return rankA - rankB;
+    if (gameMode === 'monopoly') {
+      return (
+        calculateNetWorth(b.id, b.cash, monopolyOwnership) -
+        calculateNetWorth(a.id, a.cash, monopolyOwnership)
+      );
+    }
+    if (gameMode === 'ludo') {
+      return b.ludoHomeCount - a.ludoHomeCount;
+    }
     return b.position - a.position;
   });
+
+  const winnerNetWorth = calculateNetWorth(
+    winner.id,
+    winner.cash,
+    monopolyOwnership
+  );
+  const winnerPropsCount = Object.values(monopolyOwnership).filter(
+    (o) => o.ownerId === winner.id
+  ).length;
+  const winnerHousesCount = Object.values(monopolyOwnership)
+    .filter((o) => o.ownerId === winner.id)
+    .reduce((acc, o) => acc + o.houses, 0);
 
   return (
     <div
@@ -54,7 +85,7 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
         </div>
 
         <p className="mt-4 text-xs font-medium text-[#616762]">
-          1st Place Champion · {gameMode === 'slides' ? 'Slides & Ladders' : 'Snakes & Ladders'}
+          1st Place Champion · {MODE_LABELS[gameMode]}
         </p>
         <h2
           id="victory-title"
@@ -64,34 +95,99 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
           {winner.name} Wins 1st Place!
         </h2>
         <p className="mt-1 text-sm text-[#5A605C]">
-          {winnerChar.name} the {winnerChar.species} reached Square {totalSquares} in{' '}
-          <span className="font-mono-num font-semibold text-[#1F2421]">
-            {winner.turnsTaken}
-          </span>{' '}
-          {winner.turnsTaken === 1 ? 'turn' : 'turns'}
+          {gameMode === 'monopoly' ? (
+            <>
+              {winnerChar.name} the {winnerChar.species} finished as the richest tycoon with{' '}
+              <span className="font-mono-num font-semibold text-[#1F2421]">
+                ${winnerNetWorth.toLocaleString()}
+              </span>
+            </>
+          ) : gameMode === 'ludo' ? (
+            <>
+              {winnerChar.name} the {winnerChar.species} brought all tokens home in{' '}
+              <span className="font-mono-num font-semibold text-[#1F2421]">
+                {winner.turnsTaken}
+              </span>{' '}
+              {winner.turnsTaken === 1 ? 'turn' : 'turns'}
+            </>
+          ) : (
+            <>
+              {winnerChar.name} the {winnerChar.species} reached Square {totalSquares} in{' '}
+              <span className="font-mono-num font-semibold text-[#1F2421]">
+                {winner.turnsTaken}
+              </span>{' '}
+              {winner.turnsTaken === 1 ? 'turn' : 'turns'}
+            </>
+          )}
         </p>
 
         <div className="mt-5 grid grid-cols-3 gap-2 rounded-xl bg-[#F0ECE2] p-3 text-center">
-          <div>
-            <div className="font-mono-num text-lg font-bold text-[#1F2421]">
-              {winner.turnsTaken}
-            </div>
-            <div className="text-xs text-[#616762]">Turns</div>
-          </div>
-          <div>
-            <div className="font-mono-num text-lg font-bold text-[#2F6B4F]">
-              {winner.laddersClimbed}
-            </div>
-            <div className="text-xs text-[#616762]">Ladders</div>
-          </div>
-          <div>
-            <div className="font-mono-num text-lg font-bold text-[#C84B31]">
-              {winner.snakesSlid}
-            </div>
-            <div className="text-xs text-[#616762]">
-              {gameMode === 'slides' ? 'Slides' : 'Snakes'}
-            </div>
-          </div>
+          {gameMode === 'monopoly' ? (
+            <>
+              <div>
+                <div className="font-mono-num text-lg font-bold text-[#2F6B4F]">
+                  ${winnerNetWorth.toLocaleString()}
+                </div>
+                <div className="text-xs text-[#616762]">Net Worth</div>
+              </div>
+              <div>
+                <div className="font-mono-num text-lg font-bold text-[#1F2421]">
+                  {winnerPropsCount}
+                </div>
+                <div className="text-xs text-[#616762]">Deeds</div>
+              </div>
+              <div>
+                <div className="font-mono-num text-lg font-bold text-[#D95D24]">
+                  {winnerHousesCount}
+                </div>
+                <div className="text-xs text-[#616762]">Buildings</div>
+              </div>
+            </>
+          ) : gameMode === 'ludo' ? (
+            <>
+              <div>
+                <div className="font-mono-num text-lg font-bold text-[#1F2421]">
+                  {winner.turnsTaken}
+                </div>
+                <div className="text-xs text-[#616762]">Turns</div>
+              </div>
+              <div>
+                <div className="font-mono-num text-lg font-bold text-[#2F6B4F]">
+                  {winner.ludoHomeCount}
+                </div>
+                <div className="text-xs text-[#616762]">Home</div>
+              </div>
+              <div>
+                <div className="font-mono-num text-lg font-bold text-[#C84B31]">
+                  {winner.ludoCaptures}
+                </div>
+                <div className="text-xs text-[#616762]">Captures</div>
+              </div>
+            </>
+          ) : (
+            <>
+              <div>
+                <div className="font-mono-num text-lg font-bold text-[#1F2421]">
+                  {winner.turnsTaken}
+                </div>
+                <div className="text-xs text-[#616762]">Turns</div>
+              </div>
+              <div>
+                <div className="font-mono-num text-lg font-bold text-[#2F6B4F]">
+                  {winner.laddersClimbed}
+                </div>
+                <div className="text-xs text-[#616762]">Ladders</div>
+              </div>
+              <div>
+                <div className="font-mono-num text-lg font-bold text-[#C84B31]">
+                  {winner.snakesSlid}
+                </div>
+                <div className="text-xs text-[#616762]">
+                  {gameMode === 'slides' ? 'Slides' : 'Snakes'}
+                </div>
+              </div>
+            </>
+          )}
         </div>
 
         <div className="mt-5 text-left">
@@ -103,6 +199,14 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
               const rank = p.finishRank ?? idx + 1;
               const isFirst = rank === 1;
               const isLoser = rank === players.length;
+              const statLabel =
+                gameMode === 'monopoly'
+                  ? p.bankrupt
+                    ? 'Bankrupt'
+                    : `$${p.cash.toLocaleString()}`
+                  : gameMode === 'ludo'
+                    ? `${p.ludoHomeCount}/${p.ludoTokens.length} Home`
+                    : `Sq. ${p.position}`;
 
               return (
                 <div
@@ -144,7 +248,7 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
                     </span>
                     <span className="text-[#9CA09B]" aria-hidden="true">·</span>
                     <span className="font-mono-num font-semibold text-[#5A605C]">
-                      Sq. {p.position}
+                      {statLabel}
                     </span>
                   </div>
                 </div>
