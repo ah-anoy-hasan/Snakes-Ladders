@@ -32,10 +32,6 @@ interface OnlineJoinModalProps {
   roomError: string | null;
   joiningRoomId: string | null;
   localClientId: string;
-  needsAuth?: boolean;
-  authBusy?: boolean;
-  authError?: string | null;
-  onSignIn?: () => void;
   onClaimSeat: (name: string, characterId: CharacterId) => void;
   onLeaveRoom: () => void;
 }
@@ -45,10 +41,6 @@ export const OnlineJoinModal: React.FC<OnlineJoinModalProps> = ({
   roomError,
   joiningRoomId,
   localClientId,
-  needsAuth = false,
-  authBusy = false,
-  authError = null,
-  onSignIn,
   onClaimSeat,
   onLeaveRoom,
 }) => {
@@ -124,7 +116,7 @@ export const OnlineJoinModal: React.FC<OnlineJoinModalProps> = ({
     }));
   }, [room, localClientId]);
 
-  if (!room && !roomError && !joiningRoomId && !needsAuth) return null;
+  if (!room && !roomError && !joiningRoomId) return null;
 
   return (
     <div
@@ -154,22 +146,11 @@ export const OnlineJoinModal: React.FC<OnlineJoinModalProps> = ({
               id="join-room-title"
               className="mt-2 font-display text-lg sm:text-xl font-bold text-[#141816]"
             >
-              {needsAuth
-                ? 'Sign In to Join Live Match'
-                : roomError
-                  ? 'Unable to Join Game'
-                  : 'Connecting to Game Room...'}
+              {roomError ? 'Unable to Join Game' : 'Joining Game Room...'}
             </h2>
             <p className="mt-1.5 text-xs sm:text-sm text-[#4C524E]">
-              {needsAuth
-                ? 'Sign in with Google so your character and turns sync across your device in real time.'
-                : roomError || 'Fetching live game state and available characters...'}
+              {roomError || 'Opening the shared lobby and syncing live players...'}
             </p>
-            {authError && (
-              <div className="mt-3 rounded-xl border border-[#D98245] bg-[#FDF1E8] px-3 py-2 text-xs font-semibold text-[#7A3107]">
-                {authError}
-              </div>
-            )}
             <div className="mt-5 flex items-center justify-end gap-2">
               <button
                 type="button"
@@ -181,19 +162,6 @@ export const OnlineJoinModal: React.FC<OnlineJoinModalProps> = ({
               >
                 Back to Home
               </button>
-              {needsAuth && onSignIn && (
-                <button
-                  type="button"
-                  disabled={authBusy}
-                  onClick={() => {
-                    sound.playClick();
-                    onSignIn();
-                  }}
-                  className="min-h-[40px] px-5 py-2 rounded-xl bg-[#2F6B4F] text-white text-xs sm:text-sm font-bold shadow-[0_3px_0_#1D4734] hover:bg-[#275A42] disabled:opacity-50 cursor-pointer"
-                >
-                  {authBusy ? 'Signing in...' : 'Continue with Google'}
-                </button>
-              )}
             </div>
           </div>
         ) : (
@@ -372,10 +340,6 @@ interface OnlineInviteModalProps {
   isOpen: boolean;
   room: OnlineRoomState | null;
   localClientId: string;
-  needsAuth?: boolean;
-  authBusy?: boolean;
-  authError?: string | null;
-  onSignIn?: () => void;
   onClose: () => void;
 }
 
@@ -383,10 +347,6 @@ export const OnlineInviteModal: React.FC<OnlineInviteModalProps> = ({
   isOpen,
   room,
   localClientId,
-  needsAuth = false,
-  authBusy = false,
-  authError = null,
-  onSignIn,
   onClose,
 }) => {
   const [copied, setCopied] = useState(false);
@@ -416,12 +376,10 @@ export const OnlineInviteModal: React.FC<OnlineInviteModalProps> = ({
                 id="invite-modal-title"
                 className="mt-0.5 font-display text-lg sm:text-xl font-bold text-[#141816]"
               >
-                {needsAuth ? 'Sign In to Create Invite Link' : 'Generating Live Invite Link...'}
+                Generating Live Invite Link...
               </h2>
               <p className="mt-1 text-xs text-[#5A605C]">
-                {needsAuth
-                  ? 'Sign in with Google so friends can join this live match from any device.'
-                  : 'Setting up your live room so friends can join with a shareable link.'}
+                Setting up your live room so friends can join directly with the link.
               </p>
             </div>
             <button
@@ -436,36 +394,6 @@ export const OnlineInviteModal: React.FC<OnlineInviteModalProps> = ({
               <X className="w-4 h-4" />
             </button>
           </div>
-          {authError && (
-            <div className="mt-3 rounded-xl border border-[#D98245] bg-[#FDF1E8] px-3 py-2 text-xs font-semibold text-[#7A3107]">
-              {authError}
-            </div>
-          )}
-          {needsAuth && onSignIn && (
-            <div className="mt-4 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  sound.playClick();
-                  onClose();
-                }}
-                className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#EFECE3] border border-[#D7CFC1] text-xs font-bold text-[#141816] hover:bg-[#E2DBCD] cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={authBusy}
-                onClick={() => {
-                  sound.playClick();
-                  onSignIn();
-                }}
-                className="min-h-[38px] px-4 py-1.5 rounded-xl bg-[#2F6B4F] text-white text-xs font-bold shadow-[0_3px_0_#1D4734] hover:bg-[#275A42] disabled:opacity-50 cursor-pointer"
-              >
-                {authBusy ? 'Signing in...' : 'Continue with Google'}
-              </button>
-            </div>
-          )}
         </div>
       </div>
     );
@@ -482,6 +410,7 @@ export const OnlineInviteModal: React.FC<OnlineInviteModalProps> = ({
           charId: isMono ? p.monopolyCharacterId : p.characterId,
           isBot: p.isBot,
           ownerClientId: p.ownerClientId,
+          isReady: true,
           connected: p.ownerClientId
             ? room.connectedClientIds.includes(p.ownerClientId)
             : false,
@@ -492,6 +421,7 @@ export const OnlineInviteModal: React.FC<OnlineInviteModalProps> = ({
           charId: isMono ? p.monopolyCharacterId : p.characterId,
           isBot: p.isBot,
           ownerClientId: p.ownerClientId,
+          isReady: Boolean(p.isBot || p.isReady),
           connected: p.ownerClientId
             ? room.connectedClientIds.includes(p.ownerClientId)
             : false,
@@ -647,14 +577,34 @@ export const OnlineInviteModal: React.FC<OnlineInviteModalProps> = ({
                   </div>
                   <span
                     className={`px-2 py-0.5 rounded-md text-[10px] font-bold shrink-0 ${
-                      p.connected
-                        ? 'bg-[#E8F3EC] text-[#1F563D]'
-                        : p.isBot
+                      room.phase === 'SETUP'
+                        ? p.isBot
                           ? 'bg-[#EFECE3] text-[#4C524E]'
-                          : 'bg-[#FAF8F3] text-[#7A7E78]'
+                          : !p.ownerClientId
+                            ? 'bg-[#FAF8F3] text-[#7A7E78]'
+                            : p.isReady
+                              ? 'bg-[#E8F3EC] text-[#1F563D]'
+                              : 'bg-[#FDF1E8] text-[#9A420C]'
+                        : p.connected
+                          ? 'bg-[#E8F3EC] text-[#1F563D]'
+                          : p.isBot
+                            ? 'bg-[#EFECE3] text-[#4C524E]'
+                            : 'bg-[#FAF8F3] text-[#7A7E78]'
                     }`}
                   >
-                    {p.connected ? 'Online' : p.isBot ? 'Bot' : 'Waiting'}
+                    {room.phase === 'SETUP'
+                      ? p.isBot
+                        ? 'Bot'
+                        : !p.ownerClientId
+                          ? 'Open'
+                          : p.isReady
+                            ? 'Ready'
+                            : 'Not Ready'
+                      : p.connected
+                        ? 'Online'
+                        : p.isBot
+                          ? 'Bot'
+                          : 'Waiting'}
                   </span>
                 </div>
               );

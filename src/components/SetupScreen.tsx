@@ -49,10 +49,6 @@ interface SetupScreenProps {
   isOnlineMode: boolean;
   onlineRoom: OnlineRoomState | null;
   localClientId: string;
-  isFirebaseSignedIn: boolean;
-  authBusy: boolean;
-  authError: string | null;
-  onSignInGoogle: () => void;
   onToggleOnlineMode: (online: boolean) => void;
   onJoinRoomCode: (roomId: string) => void;
   onOpenInvite: () => void;
@@ -62,6 +58,7 @@ interface SetupScreenProps {
   onUpdatePlayerName: (index: number, name: string) => void;
   onSelectCharacter: (playerIndex: number, characterId: CharacterId) => void;
   onToggleBot: (playerIndex: number) => void;
+  onToggleReady: (playerIndex: number) => void;
   onUseCharacterNames: () => void;
   onChangeFinishRule: (rule: FinishRule) => void;
   onChangeMonopolyStartingCash: (cash: number) => void;
@@ -114,10 +111,6 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
   isOnlineMode,
   onlineRoom,
   localClientId,
-  isFirebaseSignedIn,
-  authBusy,
-  authError,
-  onSignInGoogle,
   onToggleOnlineMode,
   onJoinRoomCode,
   onOpenInvite,
@@ -127,6 +120,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
   onUpdatePlayerName,
   onSelectCharacter,
   onToggleBot,
+  onToggleReady,
   onUseCharacterNames,
   onChangeFinishRule,
   onChangeMonopolyStartingCash,
@@ -144,7 +138,12 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
   const occupiedCount = activePlayers.filter(
     (p) => Boolean(p.ownerClientId || p.isBot)
   ).length;
-  const canStartOnlineMatch = !isOnlineMode || (Boolean(onlineRoom) && occupiedCount >= 2);
+  const joinedHumans = activePlayers.filter((p) => Boolean(p.ownerClientId));
+  const readyHumansCount = joinedHumans.filter((p) => Boolean(p.isReady)).length;
+  const allJoinedReady =
+    occupiedCount >= 2 && joinedHumans.every((p) => Boolean(p.isReady));
+  const canStartOnlineMatch =
+    !isOnlineMode || (Boolean(onlineRoom) && allJoinedReady);
   const ludoColors = getLudoColorsForPlayerCount(effectivePlayerCount);
   const characterPool = getCharacterPoolForMode(gameMode);
 
@@ -229,9 +228,11 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
             <span>
               {!isHost
                 ? 'Waiting for Host...'
-                : isOnlineMode && !canStartOnlineMatch
+                : isOnlineMode && occupiedCount < 2
                   ? 'Need 2+ Players'
-                  : 'Start Game'}
+                  : isOnlineMode && !allJoinedReady
+                    ? `Ready (${readyHumansCount}/${joinedHumans.length})`
+                    : 'Start Game'}
             </span>
           </button>
         </div>
@@ -283,7 +284,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
             {isOnlineMode && (
               <span className="px-2.5 py-1.5 rounded-lg bg-[#E8F3EC] border border-[#BFD9C9] font-mono-num text-xs font-bold text-[#1F563D]">
                 {onlineRoom
-                  ? `Room ${onlineRoom.roomId} · ${onlineRoom.connectedClientIds.length} online`
+                  ? `Room ${onlineRoom.roomId} · ${readyHumansCount}/${joinedHumans.length} Ready`
                   : 'Creating room...'}
               </span>
             )}
@@ -320,86 +321,55 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
           </form>
         </div>
 
-        {/* Always-visible Shareable Invite Link Bar / Sign-In Prompt when Online Multiplayer is active */}
+        {/* Always-visible Shareable Invite Link Bar when Online Multiplayer is active */}
         {isOnlineMode && (
-          <div className="pt-2.5 border-t border-[#E6DFD2] flex flex-col gap-2">
-            {!isFirebaseSignedIn ? (
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <div>
-                  <div className="text-xs font-bold text-[#141816]">
-                    Sign in with Google to host an online room
-                  </div>
-                  <div className="text-[11px] text-[#5A605C]">
-                    Syncs each player&apos;s turns, characters, and invited friends in real time across devices.
-                  </div>
-                  {authError && (
-                    <div className="mt-1 text-[11px] font-semibold text-[#B3391E]">
-                      {authError}
-                    </div>
-                  )}
-                </div>
+          <div className="pt-2.5 border-t border-[#E6DFD2] flex flex-col sm:flex-row sm:items-center gap-2">
+            <span className="text-xs font-bold text-[#2C332F] shrink-0">
+              Shareable Invite Link:
+            </span>
+            {onlineRoom ? (
+              <div className="flex flex-1 flex-wrap sm:flex-nowrap items-center gap-1.5 min-w-0">
+                <input
+                  type="text"
+                  readOnly
+                  value={getInviteUrlForRoom(onlineRoom.roomId)}
+                  onFocus={(e) => e.currentTarget.select()}
+                  aria-label="Shareable online game link"
+                  className="flex-1 min-w-[160px] min-h-[36px] px-2.5 py-1 rounded-xl bg-white border border-[#CFC5B4] font-mono-num text-xs text-[#141816] focus:outline-none focus:border-[#2F6B4F]"
+                />
                 <button
                   type="button"
-                  disabled={authBusy}
+                  onClick={handleQuickCopyLink}
+                  className="min-h-[36px] px-3 py-1 rounded-xl bg-white border border-[#CFC5B4] text-xs font-bold text-[#141816] hover:bg-[#EFECE3] flex items-center gap-1.5 shrink-0 cursor-pointer"
+                >
+                  {copiedQuick ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-[#2F6B4F]" />
+                      <span>Copied!</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5 text-[#2F6B4F]" />
+                      <span>Copy Link</span>
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
                   onClick={() => {
                     sound.playClick();
-                    onSignInGoogle();
+                    onOpenInvite();
                   }}
-                  className="min-h-[38px] px-4 py-1.5 rounded-xl bg-[#2F6B4F] text-white text-xs font-bold hover:bg-[#275A42] disabled:opacity-50 shrink-0 cursor-pointer"
+                  className="min-h-[36px] px-3 py-1 rounded-xl bg-[#2F6B4F] text-white text-xs font-bold hover:bg-[#275A42] flex items-center gap-1.5 shrink-0 cursor-pointer"
                 >
-                  {authBusy ? 'Signing in...' : 'Continue with Google'}
+                  <Share2 className="w-3.5 h-3.5" />
+                  <span>Invite</span>
                 </button>
               </div>
             ) : (
-              <div className="flex flex-col sm:flex-row sm:items-center gap-2">
-                <span className="text-xs font-bold text-[#2C332F] shrink-0">
-                  Shareable Invite Link:
-                </span>
-                {onlineRoom ? (
-                  <div className="flex flex-1 flex-wrap sm:flex-nowrap items-center gap-1.5 min-w-0">
-                    <input
-                      type="text"
-                      readOnly
-                      value={getInviteUrlForRoom(onlineRoom.roomId)}
-                      onFocus={(e) => e.currentTarget.select()}
-                      aria-label="Shareable online game link"
-                      className="flex-1 min-w-[160px] min-h-[36px] px-2.5 py-1 rounded-xl bg-white border border-[#CFC5B4] font-mono-num text-xs text-[#141816] focus:outline-none focus:border-[#2F6B4F]"
-                    />
-                    <button
-                      type="button"
-                      onClick={handleQuickCopyLink}
-                      className="min-h-[36px] px-3 py-1 rounded-xl bg-white border border-[#CFC5B4] text-xs font-bold text-[#141816] hover:bg-[#EFECE3] flex items-center gap-1.5 shrink-0 cursor-pointer"
-                    >
-                      {copiedQuick ? (
-                        <>
-                          <Check className="w-3.5 h-3.5 text-[#2F6B4F]" />
-                          <span>Copied!</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="w-3.5 h-3.5 text-[#2F6B4F]" />
-                          <span>Copy Link</span>
-                        </>
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        sound.playClick();
-                        onOpenInvite();
-                      }}
-                      className="min-h-[36px] px-3 py-1 rounded-xl bg-[#2F6B4F] text-white text-xs font-bold hover:bg-[#275A42] flex items-center gap-1.5 shrink-0 cursor-pointer"
-                    >
-                      <Share2 className="w-3.5 h-3.5" />
-                      <span>Invite</span>
-                    </button>
-                  </div>
-                ) : (
-                  <span className="text-xs font-medium text-[#5A605C]">
-                    Generating live multiplayer room link...
-                  </span>
-                )}
-              </div>
+              <span className="text-xs font-medium text-[#5A605C]">
+                Generating live multiplayer room link...
+              </span>
             )}
           </div>
         )}
@@ -472,7 +442,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
               </h2>
               <p className="text-xs text-[#616762] mt-0.5">
                 {isOnlineMode
-                  ? `Start anytime once 2+ join — others appear when they open the link (${occupiedCount}/${effectivePlayerCount} ready)`
+                  ? `Share the link — each joined player edits their name, picks a character & taps Ready (${readyHumansCount}/${joinedHumans.length} ready)`
                   : isLudo
                     ? 'Choose from 2 up to 4 players for Ludo'
                     : 'Choose from 2 up to 6 players'}
@@ -880,6 +850,17 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
                             {seatStatusLabel}
                           </span>
                         )}
+                        {isOnlineMode && player.ownerClientId && (
+                          <span
+                            className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold ${
+                              player.isReady
+                                ? 'bg-[#2F6B4F] text-white'
+                                : 'bg-[#FDF1E8] text-[#9A420C]'
+                            }`}
+                          >
+                            {player.isReady ? 'Ready' : 'Not Ready'}
+                          </span>
+                        )}
                         {index > 0 && (!isOnlineMode || (!player.ownerClientId && isHost)) && (
                           <button
                             type="button"
@@ -1013,6 +994,28 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
                     })}
                   </div>
                 </div>
+
+                {/* Ready Toggle Button on your own seat in Online Multiplayer */}
+                {isOnlineMode && isMySeat && (
+                  <div className="mt-3 pt-2.5 border-t border-[#ECE6DA]">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        sound.playClick();
+                        onToggleReady(index);
+                      }}
+                      aria-pressed={Boolean(player.isReady)}
+                      className={`w-full min-h-[40px] px-3 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                        player.isReady
+                          ? 'bg-[#E8F3EC] border-2 border-[#2F6B4F] text-[#1F563D] hover:bg-[#DCEEE3]'
+                          : 'bg-[#2F6B4F] text-white shadow-[0_3px_0_#1D4734] hover:bg-[#275A42] active:translate-y-0.5'
+                      }`}
+                    >
+                      <Check className="w-4 h-4 shrink-0" />
+                      <span>{player.isReady ? 'Ready (Tap to Unready)' : 'Tap to Ready'}</span>
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
           );
@@ -1031,13 +1034,15 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
           <span className="truncate">
             {!isHost
               ? `Waiting for Host to start ${activeGameLabel}...`
-              : isOnlineMode && !canStartOnlineMatch
+              : isOnlineMode && occupiedCount < 2
                 ? 'Wait for 2nd Player (or toggle Bot) to Start'
-                : isOnlineMode
-                  ? `Start ${activeGameLabel} (${occupiedCount} Joined · ${effectivePlayerCount} Max)`
-                  : `Start ${effectivePlayerCount}-Player ${activeGameLabel}${
-                      isSnakesOrSlides ? ` · ${totalSquares} Blocks` : ''
-                    }`}
+                : isOnlineMode && !allJoinedReady
+                  ? `Waiting for All Joined Players to Ready (${readyHumansCount}/${joinedHumans.length})`
+                  : isOnlineMode
+                    ? `Start ${activeGameLabel} (${occupiedCount} Joined · ${effectivePlayerCount} Max)`
+                    : `Start ${effectivePlayerCount}-Player ${activeGameLabel}${
+                        isSnakesOrSlides ? ` · ${totalSquares} Blocks` : ''
+                      }`}
           </span>
         </button>
         {isOnlineMode && isHost && onlineRoom && (

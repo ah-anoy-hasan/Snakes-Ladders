@@ -38,6 +38,7 @@ export interface PlayerConfig {
   monopolyCharacterId: CharacterId;
   isBot: boolean;
   ownerClientId?: string;
+  isReady?: boolean;
 }
 
 export interface Player extends PlayerConfig {

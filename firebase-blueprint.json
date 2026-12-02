@@ -16,7 +16,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
-          "description": "Firebase Auth UID of the room creator."
+          "description": "Device client ID of the room creator."
         },
         "hostName": {
           "type": "string",
@@ -43,11 +43,11 @@
         },
         "playerConfigs": {
           "type": "array",
-          "description": "Bounded up to 6 player slot configurations with owner UIDs and unique character picks."
+          "description": "Bounded up to 6 player slot configurations with owner client IDs, ready status, and unique character picks."
         },
         "connectedUids": {
           "type": "array",
-          "description": "Bounded up to 6 active participant Firebase UIDs currently connected to the room."
+          "description": "Bounded up to 6 active participant device client IDs currently connected to the room."
         },
         "snapshot": {
           "type": "object",

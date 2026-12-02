@@ -13,11 +13,18 @@ service cloud.firestore {
       allow list, write: if false;
     }
 
-    function isValidId(id) {
+    function isValidRoomCode(id) {
       return id is string
         && id.size() >= 4
         && id.size() <= 16
         && id.matches('^[A-Z0-9_\\-]+$');
+    }
+
+    function isValidClientId(id) {
+      return id is string
+        && id.size() >= 4
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
     function incoming() {
@@ -26,14 +33,6 @@ service cloud.firestore {
 
     function existing() {
       return resource.data;
-    }
-
-    function isSignedIn() {
-      return request.auth != null;
-    }
-
-    function isVerifiedUser() {
-      return isSignedIn() && request.auth.token.email_verified == true;
     }
 
     function isValidSettings(s) {
@@ -96,8 +95,8 @@ service cloud.firestore {
           'createdAt',
           'updatedAt'
         ])
-        && isValidId(data.roomId)
-        && data.hostUid is string && data.hostUid.size() >= 1 && data.hostUid.size() <= 128
+        && isValidRoomCode(data.roomId)
+        && isValidClientId(data.hostUid)
         && data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 32
         && data.phase in ['SETUP', 'PLAYING', 'GAME_OVER']
         && data.seq is int && data.seq >= 1
@@ -109,7 +108,7 @@ service cloud.firestore {
         && data.playerConfigs[0] is map
         && data.connectedUids is list
         && data.connectedUids.size() <= 6
-        && (data.connectedUids.size() == 0 || data.connectedUids[0] is string)
+        && (data.connectedUids.size() == 0 || isValidClientId(data.connectedUids[0]))
         && (data.snapshot == null || (
           data.snapshot is map
           && data.snapshot.players is list
@@ -123,50 +122,42 @@ service cloud.firestore {
           && data.lastEvent.keys().hasAll(['seq', 'controllerUid', 'event'])
           && data.lastEvent.keys().hasOnly(['seq', 'controllerUid', 'event'])
           && data.lastEvent.seq is int
-          && data.lastEvent.controllerUid is string
-          && data.lastEvent.controllerUid.size() >= 1
-          && data.lastEvent.controllerUid.size() <= 128
+          && isValidClientId(data.lastEvent.controllerUid)
           && data.lastEvent.event is map
         ))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
-    function isRoomParticipant(room) {
-      return request.auth.uid == room.hostUid
-        || (request.auth.uid in room.connectedUids);
-    }
-
     match /rooms/{roomId} {
-      // Any verified user with the invited roomId can read the room to check open seats & play
-      allow get: if isVerifiedUser() && isValidId(roomId);
-      // Never allow scraping/listing all active rooms
+      // Any invited player with the exact roomId can fetch the room without requiring sign-in
+      allow get: if isValidRoomCode(roomId);
+      // Never allow scraping/listing active rooms
       allow list: if false;
 
-      allow create: if isVerifiedUser()
-        && isValidId(roomId)
+      allow create: if isValidRoomCode(roomId)
         && isValidRoom(incoming())
         && incoming().roomId == roomId
-        && incoming().hostUid == request.auth.uid
         && incoming().phase in ['SETUP', 'PLAYING']
         && incoming().seq == 1
         && incoming().checkpointSeq == 1
         && incoming().connectedUids.size() >= 1
-        && incoming().connectedUids[0] == request.auth.uid
+        && incoming().connectedUids[0] == incoming().hostUid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
-      allow update: if isVerifiedUser()
-        && isValidId(roomId)
+      allow update: if isValidRoomCode(roomId)
         && isValidRoom(incoming())
         && incoming().roomId == existing().roomId
         && incoming().hostUid == existing().hostUid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          // Action 1: Host manages lobby settings, starts game, or returns to setup
+          // Action 1: Host manages lobby settings, starts game, or returns to setup (restarting resets lastEvent)
           (
-            request.auth.uid == existing().hostUid
+            incoming().lastEvent == null
+            && incoming().phase in ['SETUP', 'PLAYING']
+            && incoming().seq >= existing().seq
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'phase',
               'settings',
@@ -180,9 +171,10 @@ service cloud.firestore {
             ])
           )
           ||
-          // Action 2: Participant or invited joiner joins, leaves, or claims an open seat/character (blocked after GAME_OVER)
+          // Action 2: Participant joins, updates name/character/ready status, leaves, or joins mid-game (blocked after GAME_OVER)
           (
             existing().phase != 'GAME_OVER'
+            && incoming().seq >= existing().seq
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'playerConfigs',
               'settings',
@@ -194,12 +186,14 @@ service cloud.firestore {
             ])
           )
           ||
-          // Action 3: Room participant emits a turn event (must be signed with caller's UID)
+          // Action 3: Active participant emits a deterministic turn event
           (
             existing().phase == 'PLAYING'
-            && isRoomParticipant(existing())
             && incoming().lastEvent != null
-            && incoming().lastEvent.controllerUid == request.auth.uid
+            && (
+              incoming().lastEvent.controllerUid == existing().hostUid
+              || incoming().lastEvent.controllerUid in existing().connectedUids
+            )
             && incoming().seq == existing().seq + 1
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'lastEvent',
@@ -208,10 +202,9 @@ service cloud.firestore {
             ])
           )
           ||
-          // Action 4: Room participant saves settled board snapshot checkpoint (locked once GAME_OVER)
+          // Action 4: Save settled board snapshot checkpoint (locked once GAME_OVER)
           (
             existing().phase == 'PLAYING'
-            && isRoomParticipant(existing())
             && incoming().checkpointSeq >= existing().checkpointSeq
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'phase',
@@ -222,9 +215,7 @@ service cloud.firestore {
           )
         );
 
-      allow delete: if isVerifiedUser()
-        && isValidId(roomId)
-        && request.auth.uid == existing().hostUid;
+      allow delete: if false;
     }
   }
 }

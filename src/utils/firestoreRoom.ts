@@ -7,7 +7,7 @@ import {
   serverTimestamp,
   setDoc,
 } from 'firebase/firestore';
-import { OperationType, auth, db, handleFirestoreError } from '../firebase';
+import { OperationType, db, handleFirestoreError } from '../firebase';
 import {
   CharacterId,
   GameMode,
@@ -146,8 +146,8 @@ function getTakenCharacters(
 
 /**
  * In Online Multiplayer, only players who have actually joined (or enabled Bots)
- * spawn onto the board at game start — so a 4-seat room can start immediately with 2 players,
- * and remaining invited players appear dynamically when they join via the link.
+ * spawn onto the board at game start — so a 4-seat room can start as soon as 2+
+ * joined players are ready, and any invited late joiners spawn dynamically on join.
  */
 function buildOnlineInitialSnapshot(
   settings: OnlineRoomSettings,
@@ -251,13 +251,15 @@ function docToRoomState(data: FirestoreRoomDoc): OnlineRoomState {
 }
 
 export class FirestoreRoomSession {
+  private clientId: string;
   private roomId: string | null = null;
   private unsubscribe: Unsubscribe | null = null;
   private lastSeenEventSeq = 0;
   private onMessage: (msg: Record<string, any>) => void;
   private destroyed = false;
 
-  constructor(onMessage: (msg: Record<string, any>) => void) {
+  constructor(clientId: string, onMessage: (msg: Record<string, any>) => void) {
+    this.clientId = clientId;
     this.onMessage = onMessage;
   }
 
@@ -327,15 +329,9 @@ export class FirestoreRoomSession {
   }
 
   public async createHostRoom(msg: Record<string, any>): Promise<void> {
-    const user = auth.currentUser;
-    if (!user) {
-      this.onMessage({
-        type: 'ROOM_ERROR',
-        code: 'AUTH_REQUIRED',
-        message: 'Please sign in with Google to host an online match.',
-      });
-      return;
-    }
+    const clientId = String(msg.clientId || this.clientId).trim();
+    if (!clientId) return;
+    this.clientId = clientId;
 
     const roomId =
       typeof msg.requestedRoomId === 'string' && msg.requestedRoomId.trim().length >= 4
@@ -350,22 +346,19 @@ export class FirestoreRoomSession {
 
     const normalizedConfigs: PlayerConfig[] = DEFAULT_BASE_CONFIGS.map((base, idx) => {
       const inc = incomingConfigs[idx];
-      if (!inc) return { ...base };
+      if (!inc) return { ...base, isReady: false };
       const ownerClientId =
         idx === 0 && !inc.isBot
-          ? user.uid
-          : inc.ownerClientId && inc.ownerClientId === user.uid
-            ? user.uid
+          ? clientId
+          : inc.ownerClientId && inc.ownerClientId === clientId
+            ? clientId
             : undefined;
       return stripUndefined({
         ...base,
         ...inc,
-        name:
-          (idx === 0 && (!inc.name || inc.name === 'Player 1') && user.displayName
-            ? user.displayName.split(' ')[0]
-            : inc.name
-          )?.slice(0, 18) || base.name,
+        name: (inc.name || base.name).slice(0, 18) || base.name,
         ownerClientId,
+        isReady: inc.isBot ? true : Boolean(inc.isReady),
       });
     });
 
@@ -378,9 +371,9 @@ export class FirestoreRoomSession {
               ...p,
               ownerClientId:
                 idx === 0 && !p.isBot
-                  ? user.uid
-                  : p.ownerClientId === user.uid
-                    ? user.uid
+                  ? clientId
+                  : p.ownerClientId === clientId
+                    ? clientId
                     : undefined,
             })
           ),
@@ -388,13 +381,11 @@ export class FirestoreRoomSession {
       : null;
 
     const hostDisplayName =
-      (normalizedConfigs[0]?.name || user.displayName || 'Host')
-        .trim()
-        .slice(0, 32) || 'Host';
+      (normalizedConfigs[0]?.name || 'Host').trim().slice(0, 32) || 'Host';
 
     const roomDoc: FirestoreRoomDoc = {
       roomId,
-      hostUid: user.uid,
+      hostUid: clientId,
       hostName: hostDisplayName,
       phase,
       seq: 1,
@@ -404,7 +395,7 @@ export class FirestoreRoomSession {
         normalizedConfigs,
         settings.gameMode
       ),
-      connectedUids: [user.uid],
+      connectedUids: [clientId],
       snapshot: normalizedSnapshot,
       lastEvent: null,
       createdAt: serverTimestamp(),
@@ -423,8 +414,8 @@ export class FirestoreRoomSession {
 
   public async joinRemoteRoom(roomId: string): Promise<void> {
     const cleanCode = roomId.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
-    const user = auth.currentUser;
-    if (!cleanCode || !user) return;
+    const clientId = this.clientId;
+    if (!cleanCode || !clientId) return;
 
     const path = `rooms/${cleanCode}`;
     try {
@@ -432,20 +423,100 @@ export class FirestoreRoomSession {
         const ref = this.roomDocRef(cleanCode);
         const snap = await tx.get(ref);
         if (!snap.exists()) {
-          return { ok: false as const, code: 'NOT_FOUND', message: 'Room not found. Check the invite link or room code.' };
+          return {
+            ok: false as const,
+            code: 'NOT_FOUND',
+            message: 'Room not found. Check the invite link or room code.',
+          };
         }
-        const data = snap.data() as FirestoreRoomDoc;
-        const connected = Array.isArray(data.connectedUids) ? [...data.connectedUids] : [];
-        if (!connected.includes(user.uid)) {
+        const r = snap.data() as FirestoreRoomDoc;
+        const connected = Array.isArray(r.connectedUids) ? [...r.connectedUids] : [];
+        if (!connected.includes(clientId)) {
           if (connected.length >= 6) {
-            return { ok: false as const, code: 'ROOM_FULL', message: 'This room is already at maximum capacity (6 players).' };
+            return {
+              ok: false as const,
+              code: 'ROOM_FULL',
+              message: 'This room is already at maximum capacity (6 players).',
+            };
           }
-          connected.push(user.uid);
-          tx.update(ref, {
-            connectedUids: connected,
-            updatedAt: serverTimestamp(),
-          });
+          connected.push(clientId);
         }
+
+        // In SETUP phase, automatically seat the visitor onto the common homepage lobby
+        // with an open untaken character so they can immediately customize name, character & tap Ready!
+        if (r.phase === 'SETUP') {
+          const maxPlayers = getMaxPlayersForMode(r.settings.gameMode);
+          const field = getCharacterFieldForMode(r.settings.gameMode);
+          const pool = getPoolForMode(r.settings.gameMode);
+          const configs = (r.playerConfigs || []).map((c) => ({ ...c }));
+          let nextSettings = { ...r.settings };
+
+          const alreadySeatedIdx = configs.findIndex(
+            (c, i) => i < nextSettings.playerCount && c.ownerClientId === clientId
+          );
+
+          if (alreadySeatedIdx !== -1) {
+            tx.update(ref, {
+              connectedUids: connected,
+              updatedAt: serverTimestamp(),
+            });
+            return { ok: true as const };
+          }
+
+          let targetSeatIdx = configs.findIndex(
+            (c, i) => i < nextSettings.playerCount && !c.ownerClientId && !c.isBot
+          );
+          if (targetSeatIdx === -1 && nextSettings.playerCount < maxPlayers) {
+            targetSeatIdx = nextSettings.playerCount;
+            nextSettings = {
+              ...nextSettings,
+              playerCount: nextSettings.playerCount + 1,
+            };
+          }
+          if (targetSeatIdx === -1) {
+            targetSeatIdx = configs.findIndex(
+              (c, i) => i < nextSettings.playerCount && c.isBot && !c.ownerClientId
+            );
+          }
+
+          if (targetSeatIdx !== -1 && configs[targetSeatIdx]) {
+            const takenSet = new Set<CharacterId>();
+            configs.slice(0, nextSettings.playerCount).forEach((c, idx) => {
+              if (idx !== targetSeatIdx && (c.ownerClientId || c.isBot)) {
+                takenSet.add(c[field]);
+              }
+            });
+            const preferredChar = configs[targetSeatIdx][field];
+            const pickedChar =
+              !takenSet.has(preferredChar)
+                ? preferredChar
+                : pool.find((id) => !takenSet.has(id)) ?? preferredChar;
+
+            configs[targetSeatIdx] = stripUndefined({
+              ...configs[targetSeatIdx],
+              name: configs[targetSeatIdx].name || `Player ${targetSeatIdx + 1}`,
+              [field]: pickedChar,
+              isBot: false,
+              ownerClientId: clientId,
+              isReady: false,
+            });
+
+            tx.update(ref, {
+              settings: stripUndefined(nextSettings),
+              playerConfigs: ensureUniqueCharacterConfigs(configs, nextSettings.gameMode),
+              connectedUids: connected,
+              seq: r.seq + 1,
+              updatedAt: serverTimestamp(),
+            });
+            return { ok: true as const };
+          }
+        }
+
+        // In PLAYING / GAME_OVER (or full SETUP), register presence so late joiners can pick a seat or spectate
+        tx.update(ref, {
+          connectedUids: connected,
+          updatedAt: serverTimestamp(),
+        });
         return { ok: true as const };
       });
 
@@ -465,9 +536,9 @@ export class FirestoreRoomSession {
   }
 
   public async send(msg: Record<string, any>): Promise<void> {
-    const user = auth.currentUser;
+    const clientId = String(msg.clientId || this.clientId).trim();
     const targetRoomId = String(msg.roomId || this.roomId || '').trim().toUpperCase();
-    if (!user || !targetRoomId) return;
+    if (!clientId || !targetRoomId) return;
 
     const type = String(msg.type || '');
     const path = `rooms/${targetRoomId}`;
@@ -478,8 +549,29 @@ export class FirestoreRoomSession {
         await runTransaction(db, async (tx) => {
           const snap = await tx.get(ref);
           if (!snap.exists()) return;
-          const data = snap.data() as FirestoreRoomDoc;
-          const nextConnected = (data.connectedUids || []).filter((u) => u !== user.uid);
+          const r = snap.data() as FirestoreRoomDoc;
+          const nextConnected = (r.connectedUids || []).filter((u) => u !== clientId);
+
+          if (r.phase === 'SETUP') {
+            const nextConfigs = (r.playerConfigs || []).map((cfg, idx) =>
+              cfg.ownerClientId === clientId && clientId !== r.hostUid
+                ? stripUndefined({
+                    ...cfg,
+                    name: `Player ${idx + 1}`,
+                    ownerClientId: undefined,
+                    isReady: false,
+                  })
+                : cfg
+            );
+            tx.update(ref, {
+              playerConfigs: nextConfigs,
+              connectedUids: nextConnected,
+              seq: r.seq + 1,
+              updatedAt: serverTimestamp(),
+            });
+            return;
+          }
+
           tx.update(ref, {
             connectedUids: nextConnected,
             updatedAt: serverTimestamp(),
@@ -513,8 +605,8 @@ export class FirestoreRoomSession {
           const field = getCharacterFieldForMode(r.settings.gameMode);
           const maxPlayers = getMaxPlayersForMode(r.settings.gameMode);
           const connected = Array.isArray(r.connectedUids) ? [...r.connectedUids] : [];
-          if (!connected.includes(user.uid) && connected.length < 6) {
-            connected.push(user.uid);
+          if (!connected.includes(clientId) && connected.length < 6) {
+            connected.push(clientId);
           }
 
           const configs = [...(r.playerConfigs || [])];
@@ -526,7 +618,7 @@ export class FirestoreRoomSession {
             };
 
             const existingPlayer = nextSnap.players.find(
-              (p) => p.ownerClientId === user.uid
+              (p) => p.ownerClientId === clientId
             );
             if (existingPlayer) {
               const clash = nextSnap.players.some(
@@ -596,9 +688,7 @@ export class FirestoreRoomSession {
                   : undefined;
 
               const playerName =
-                rawName ||
-                user.displayName?.split(' ')[0]?.slice(0, 18) ||
-                `Player ${nextSnap.players.length + 1}`;
+                rawName || `Player ${nextSnap.players.length + 1}`;
 
               const newPlayer: Player = stripUndefined({
                 id: newId,
@@ -607,7 +697,8 @@ export class FirestoreRoomSession {
                 monopolyCharacterId:
                   r.settings.gameMode === 'monopoly' ? characterId : 'tycoon',
                 isBot: false,
-                ownerClientId: user.uid,
+                ownerClientId: clientId,
+                isReady: true,
                 position: r.settings.gameMode === 'monopoly' ? 0 : 1,
                 turnsTaken: 0,
                 laddersClimbed: 0,
@@ -642,7 +733,8 @@ export class FirestoreRoomSession {
                 characterId,
                 monopolyCharacterId: newPlayer.monopolyCharacterId,
                 isBot: false,
-                ownerClientId: user.uid,
+                ownerClientId: clientId,
+                isReady: true,
               });
               if (cfgIdx !== -1) {
                 configs[cfgIdx] = updatedCfg;
@@ -672,17 +764,15 @@ export class FirestoreRoomSession {
             }
             if (botIdx !== -1) {
               const target = nextSnap.players[botIdx];
-              const playerName =
-                rawName ||
-                user.displayName?.split(' ')[0]?.slice(0, 18) ||
-                `Player ${botIdx + 1}`;
+              const playerName = rawName || `Player ${botIdx + 1}`;
               nextSnap.players[botIdx] = stripUndefined({
                 ...target,
                 name: playerName,
                 characterId,
                 [field]: characterId,
                 isBot: false,
-                ownerClientId: user.uid,
+                ownerClientId: clientId,
+                isReady: true,
               });
               const nextConfigs = configs.map((cfg) =>
                 cfg.id === target.id
@@ -692,7 +782,8 @@ export class FirestoreRoomSession {
                       characterId,
                       [field]: characterId,
                       isBot: false,
-                      ownerClientId: user.uid,
+                      ownerClientId: clientId,
+                      isReady: true,
                     })
                   : cfg
               );
@@ -718,7 +809,7 @@ export class FirestoreRoomSession {
 
           // SETUP lobby claim
           const existingIdx = configs.findIndex(
-            (c, i) => i < r.settings.playerCount && c.ownerClientId === user.uid
+            (c, i) => i < r.settings.playerCount && c.ownerClientId === clientId
           );
           const takenInLobby = new Set<string>();
           configs.slice(0, r.settings.playerCount).forEach((c, idx) => {
@@ -741,7 +832,7 @@ export class FirestoreRoomSession {
               name: rawName || cur.name,
               [field]: characterId,
               isBot: false,
-              ownerClientId: user.uid,
+              ownerClientId: clientId,
             });
             tx.update(ref, {
               playerConfigs: ensureUniqueCharacterConfigs(configs, r.settings.gameMode),
@@ -776,13 +867,11 @@ export class FirestoreRoomSession {
           const seat = configs[targetSeatIdx];
           configs[targetSeatIdx] = stripUndefined({
             ...seat,
-            name:
-              rawName ||
-              user.displayName?.split(' ')[0]?.slice(0, 18) ||
-              `Player ${targetSeatIdx + 1}`,
+            name: rawName || `Player ${targetSeatIdx + 1}`,
             [field]: characterId,
             isBot: false,
-            ownerClientId: user.uid,
+            ownerClientId: clientId,
+            isReady: false,
           });
           tx.update(ref, {
             settings: stripUndefined(nextSettings),
@@ -816,7 +905,7 @@ export class FirestoreRoomSession {
           if (r.phase !== 'SETUP') return { ok: true as const };
 
           let nextSettings = { ...r.settings };
-          if (msg.settings && user.uid === r.hostUid) {
+          if (msg.settings && clientId === r.hostUid) {
             nextSettings = {
               ...nextSettings,
               ...(msg.settings as Partial<OnlineRoomSettings>),
@@ -831,15 +920,19 @@ export class FirestoreRoomSession {
             const idx = msg.seatIndex;
             const cfg = configs[idx];
             if (cfg) {
-              const isSeatOwner = cfg.ownerClientId === user.uid;
-              const isHost = user.uid === r.hostUid;
+              const isSeatOwner = cfg.ownerClientId === clientId;
+              const isHost = clientId === r.hostUid;
               if (isSeatOwner || (isHost && !cfg.ownerClientId)) {
                 const field = getCharacterFieldForMode(nextSettings.gameMode);
                 if (typeof msg.name === 'string') {
                   cfg.name = msg.name.slice(0, 18);
                 }
+                if (typeof msg.isReady === 'boolean' && isSeatOwner) {
+                  cfg.isReady = msg.isReady;
+                }
                 if (typeof msg.isBot === 'boolean' && idx > 0 && isHost && !cfg.ownerClientId) {
                   cfg.isBot = msg.isBot;
+                  cfg.isReady = msg.isBot;
                 }
                 if (typeof msg.characterId === 'string') {
                   const requestedChar = msg.characterId as CharacterId;
@@ -899,7 +992,18 @@ export class FirestoreRoomSession {
           const snap = await tx.get(ref);
           if (!snap.exists()) return;
           const r = snap.data() as FirestoreRoomDoc;
-          if (user.uid !== r.hostUid) return;
+          if (clientId !== r.hostUid) return;
+
+          const activeSlots = r.playerConfigs.slice(
+            0,
+            Math.max(2, Math.min(getMaxPlayersForMode(r.settings.gameMode), r.settings.playerCount))
+          );
+          const occupied = activeSlots.filter((c) => Boolean(c.ownerClientId || c.isBot));
+          const joinedHumans = activeSlots.filter((c) => Boolean(c.ownerClientId));
+          const allReady =
+            occupied.length >= 2 && joinedHumans.every((c) => Boolean(c.isReady));
+          if (!allReady) return;
+
           const uniqueConfigs = ensureUniqueCharacterConfigs(
             r.playerConfigs,
             r.settings.gameMode
@@ -930,9 +1034,16 @@ export class FirestoreRoomSession {
           const snap = await tx.get(ref);
           if (!snap.exists()) return;
           const r = snap.data() as FirestoreRoomDoc;
-          if (user.uid !== r.hostUid) return;
+          if (clientId !== r.hostUid) return;
+          const resetConfigs = (r.playerConfigs || []).map((cfg) =>
+            stripUndefined({
+              ...cfg,
+              isReady: cfg.isBot ? true : false,
+            })
+          );
           tx.update(ref, {
             phase: 'SETUP',
+            playerConfigs: resetConfigs,
             snapshot: null,
             lastEvent: null,
             seq: r.seq + 1,
@@ -968,13 +1079,13 @@ export class FirestoreRoomSession {
             );
             if (!turnBidder) return;
             const allowed = turnBidder.isBot
-              ? user.uid === r.hostUid
-              : turnBidder.ownerClientId === user.uid;
+              ? clientId === r.hostUid
+              : turnBidder.ownerClientId === clientId;
             if (!allowed) return;
           } else {
             const allowed = activePlayer.isBot
-              ? user.uid === r.hostUid
-              : activePlayer.ownerClientId === user.uid;
+              ? clientId === r.hostUid
+              : activePlayer.ownerClientId === clientId;
             if (!allowed) return;
           }
 
@@ -1034,7 +1145,7 @@ export class FirestoreRoomSession {
             seq: nextSeq,
             lastEvent: {
               seq: nextSeq,
-              controllerUid: user.uid,
+              controllerUid: clientId,
               event: stripUndefined(eventPayload),
             },
             updatedAt: serverTimestamp(),
