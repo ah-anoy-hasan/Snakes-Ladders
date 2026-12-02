@@ -294,9 +294,17 @@ function createServerRoom(
   settings: ServerRoomSettings,
   playerConfigs: ServerPlayerConfig[],
   phase: GamePhase,
-  snapshot: ServerSnapshot | null
+  snapshot: ServerSnapshot | null,
+  requestedRoomId?: string
 ): ServerRoom {
-  const roomId = generateRoomId();
+  const cleanRequested =
+    typeof requestedRoomId === 'string'
+      ? requestedRoomId.trim().toUpperCase().replace(/[^A-Z0-9]/g, '')
+      : '';
+  const roomId =
+    cleanRequested.length >= 4 && cleanRequested.length <= 10 && !rooms.has(cleanRequested)
+      ? cleanRequested
+      : generateRoomId();
   const normalizedConfigs = DEFAULT_BASE_CONFIGS.map((base, idx) => {
     const incoming = playerConfigs[idx];
     if (!incoming) {
@@ -418,7 +426,14 @@ async function bootstrap() {
           msg.phase === 'PLAYING' || msg.phase === 'GAME_OVER' ? msg.phase : 'SETUP';
         const snapshot = (msg.snapshot as ServerSnapshot | null) ?? null;
 
-        const room = createServerRoom(clientId, settings, playerConfigs, phase, snapshot);
+        const room = createServerRoom(
+          clientId,
+          settings,
+          playerConfigs,
+          phase,
+          snapshot,
+          typeof msg.requestedRoomId === 'string' ? msg.requestedRoomId : undefined
+        );
         room.sockets.set(ws, clientId);
         sendJson(ws, { type: 'ROOM_CREATED', room: serializeRoom(room) });
         return;

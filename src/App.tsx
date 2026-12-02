@@ -66,6 +66,11 @@ import {
   PlayerConfig,
   RoomGameEvent,
 } from './types/game';
+import {
+  P2PPeerRoomSession,
+  generateClientRoomCode,
+  isStaticHostingEnvironment,
+} from './utils/p2pRoom';
 import { sound } from './utils/sound';
 
 const INITIAL_PLAYER_CONFIGS: PlayerConfig[] = [
@@ -200,7 +205,11 @@ export default function App() {
   const [inviteModalOpen, setInviteModalOpen] = useState<boolean>(false);
 
   const wsRef = useRef<WebSocket | null>(null);
-  const wsOutboxRef = useRef<unknown[]>([]);
+  const wsOutboxRef = useRef<Record<string, any>[]>([]);
+  const wsOpenedRef = useRef<boolean>(false);
+  const wsUnsupportedRef = useRef<boolean>(isStaticHostingEnvironment());
+  const wsConnectTimerRef = useRef<number | null>(null);
+  const p2pSessionRef = useRef<P2PPeerRoomSession | null>(null);
   const onlineRoomRef = useRef<OnlineRoomState | null>(null);
   onlineRoomRef.current = onlineRoom;
   const lastProcessedSeqRef = useRef<number>(0);
@@ -287,75 +296,172 @@ export default function App() {
     []
   );
 
-  const sendWsPayload = useCallback((payload: unknown) => {
-    const ws = wsRef.current;
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify(payload));
-      return;
+  const handleTransportMessage = useCallback((msg: Record<string, any>) => {
+    if (msg.type === 'ROOM_CREATED' && msg.room) {
+      applyRoomStateRef.current(msg.room as OnlineRoomState, true);
+    } else if (msg.type === 'ROOM_STATE' && msg.room) {
+      applyRoomStateRef.current(msg.room as OnlineRoomState, false);
+    } else if (msg.type === 'ROOM_EVENT' && msg.event) {
+      const seq = Number(msg.seq || 0);
+      if (seq <= lastProcessedSeqRef.current) return;
+      lastProcessedSeqRef.current = seq;
+      eventQueueRef.current.push({
+        seq,
+        controllerClientId: String(msg.controllerClientId || ''),
+        event: msg.event as RoomGameEvent,
+      });
+      processEventQueueRef.current();
+    } else if (msg.type === 'ROOM_ERROR') {
+      setRoomError(String(msg.message || 'Connection error'));
     }
-    wsOutboxRef.current.push(payload);
-    if (ws && ws.readyState === WebSocket.CONNECTING) {
-      return;
-    }
-    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const socket = new WebSocket(`${proto}//${window.location.host}/ws`);
-    wsRef.current = socket;
+  }, []);
 
-    socket.onopen = () => {
-      const queued = [...wsOutboxRef.current];
-      wsOutboxRef.current = [];
-      queued.forEach((item) => socket.send(JSON.stringify(item)));
-    };
+  const dispatchViaP2P = useCallback(
+    (payload: Record<string, any>) => {
+      const msgType = String(payload.type || '');
+      if (msgType === 'CREATE_ROOM') {
+        p2pSessionRef.current?.destroy();
+        const session = new P2PPeerRoomSession(handleTransportMessage);
+        p2pSessionRef.current = session;
+        session.createHostRoom(payload);
+        return;
+      }
+      if (msgType === 'JOIN_ROOM') {
+        p2pSessionRef.current?.destroy();
+        const session = new P2PPeerRoomSession(handleTransportMessage);
+        p2pSessionRef.current = session;
+        session.joinRemoteRoom(
+          String(payload.roomId || ''),
+          String(payload.clientId || '')
+        );
+        return;
+      }
+      if (msgType === 'LEAVE_ROOM') {
+        p2pSessionRef.current?.send(payload);
+        p2pSessionRef.current?.destroy();
+        p2pSessionRef.current = null;
+        return;
+      }
+      p2pSessionRef.current?.send(payload);
+    },
+    [handleTransportMessage]
+  );
 
-    socket.onmessage = (ev) => {
-      try {
-        const msg = JSON.parse(String(ev.data)) as Record<string, any>;
-        if (msg.type === 'ROOM_CREATED' && msg.room) {
-          applyRoomStateRef.current(msg.room as OnlineRoomState, true);
-        } else if (msg.type === 'ROOM_STATE' && msg.room) {
-          applyRoomStateRef.current(msg.room as OnlineRoomState, false);
-        } else if (msg.type === 'ROOM_EVENT' && msg.event) {
-          const seq = Number(msg.seq || 0);
-          if (seq <= lastProcessedSeqRef.current) return;
-          lastProcessedSeqRef.current = seq;
-          eventQueueRef.current.push({
-            seq,
-            controllerClientId: String(msg.controllerClientId || ''),
-            event: msg.event as RoomGameEvent,
-          });
-          processEventQueueRef.current();
-        } else if (msg.type === 'ROOM_ERROR') {
-          setRoomError(String(msg.message || 'Connection error'));
+  const sendWsPayload = useCallback(
+    (rawPayload: unknown) => {
+      const payload = rawPayload as Record<string, any>;
+      if (wsUnsupportedRef.current || p2pSessionRef.current) {
+        dispatchViaP2P(payload);
+        return;
+      }
+
+      const ws = wsRef.current;
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify(payload));
+        return;
+      }
+      wsOutboxRef.current.push(payload);
+      if (ws && ws.readyState === WebSocket.CONNECTING) {
+        return;
+      }
+
+      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const socket = new WebSocket(`${proto}//${window.location.host}/ws`);
+      wsRef.current = socket;
+      wsOpenedRef.current = false;
+
+      const clearConnectTimer = () => {
+        if (wsConnectTimerRef.current !== null) {
+          window.clearTimeout(wsConnectTimerRef.current);
+          wsConnectTimerRef.current = null;
         }
-      } catch {
-        // Ignore malformed messages
-      }
-    };
+      };
 
-    socket.onclose = () => {
-      if (wsRef.current === socket) {
-        wsRef.current = null;
-      }
-      const activeRoom = onlineRoomRef.current;
-      if (activeRoom) {
-        window.setTimeout(() => {
-          if (onlineRoomRef.current?.roomId === activeRoom.roomId) {
-            sendWsPayload({
-              type: 'JOIN_ROOM',
-              roomId: activeRoom.roomId,
-              clientId: localClientId,
-            });
+      const failoverToP2P = () => {
+        clearConnectTimer();
+        wsUnsupportedRef.current = true;
+        if (wsRef.current === socket) {
+          wsRef.current = null;
+        }
+        const queued = [...wsOutboxRef.current];
+        wsOutboxRef.current = [];
+        queued.forEach((item) => dispatchViaP2P(item));
+      };
+
+      clearConnectTimer();
+      wsConnectTimerRef.current = window.setTimeout(() => {
+        if (!wsOpenedRef.current && wsRef.current === socket) {
+          try {
+            socket.close();
+          } catch {
+            // ignore
           }
-        }, 1400);
-      }
-    };
-  }, [localClientId]);
+          failoverToP2P();
+        }
+      }, 1800);
+
+      socket.onopen = () => {
+        clearConnectTimer();
+        wsOpenedRef.current = true;
+        const queued = [...wsOutboxRef.current];
+        wsOutboxRef.current = [];
+        queued.forEach((item) => socket.send(JSON.stringify(item)));
+      };
+
+      socket.onmessage = (ev) => {
+        try {
+          const msg = JSON.parse(String(ev.data)) as Record<string, any>;
+          handleTransportMessage(msg);
+        } catch {
+          // Ignore malformed messages
+        }
+      };
+
+      socket.onerror = () => {
+        if (!wsOpenedRef.current) {
+          failoverToP2P();
+        }
+      };
+
+      socket.onclose = () => {
+        clearConnectTimer();
+        if (wsRef.current === socket) {
+          wsRef.current = null;
+        }
+        if (!wsOpenedRef.current) {
+          failoverToP2P();
+          return;
+        }
+        const activeRoom = onlineRoomRef.current;
+        if (activeRoom) {
+          window.setTimeout(() => {
+            if (onlineRoomRef.current?.roomId === activeRoom.roomId) {
+              sendWsPayload({
+                type: 'JOIN_ROOM',
+                roomId: activeRoom.roomId,
+                clientId: localClientId,
+              });
+            }
+          }, 1400);
+        }
+      };
+    },
+    [localClientId, handleTransportMessage, dispatchViaP2P]
+  );
 
   useEffect(() => {
     return () => {
+      if (wsConnectTimerRef.current !== null) {
+        window.clearTimeout(wsConnectTimerRef.current);
+        wsConnectTimerRef.current = null;
+      }
       if (wsRef.current) {
         wsRef.current.close();
         wsRef.current = null;
+      }
+      if (p2pSessionRef.current) {
+        p2pSessionRef.current.destroy();
+        p2pSessionRef.current = null;
       }
     };
   }, []);
@@ -661,8 +767,12 @@ export default function App() {
 
   const leaveOnlineRoom = useCallback(() => {
     const active = onlineRoomRef.current;
+    wsOutboxRef.current = [];
     if (active) {
       sendWsPayload({ type: 'LEAVE_ROOM', roomId: active.roomId });
+    } else if (p2pSessionRef.current) {
+      p2pSessionRef.current.destroy();
+      p2pSessionRef.current = null;
     }
     setOnlineRoom(null);
     setIsOnlineMode(false);
@@ -3303,6 +3413,7 @@ export default function App() {
       setPlayerConfigs(seededConfigs);
       sendWsPayload({
         type: 'CREATE_ROOM',
+        requestedRoomId: generateClientRoomCode(),
         clientId: localClientId,
         phase: 'SETUP',
         settings: currentSettingsObj,
@@ -3374,6 +3485,7 @@ export default function App() {
     setInviteModalOpen(true);
     sendWsPayload({
       type: 'CREATE_ROOM',
+      requestedRoomId: generateClientRoomCode(),
       clientId: localClientId,
       phase,
       settings: currentSettingsObj,

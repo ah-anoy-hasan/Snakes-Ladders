@@ -220,113 +220,140 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
       </div>
 
       {/* Play Mode Bar: Local vs Online Multiplayer + Invite / Join */}
-      <div className="mt-4 rounded-2xl bg-[#FAF8F3] border border-[#E2DBCD] p-3 sm:p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <div
-            className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#ECE7DB]"
-            role="group"
-            aria-label="Play mode"
-          >
-            <button
-              type="button"
-              onClick={() => {
-                sound.playClick();
-                onToggleOnlineMode(false);
-              }}
-              aria-pressed={!isOnlineMode}
-              className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-all ${
-                !isOnlineMode
-                  ? 'bg-white text-[#1F2421] shadow-sm'
-                  : 'text-[#5A605C] hover:text-[#1F2421]'
-              }`}
+      <div className="mt-4 rounded-2xl bg-[#FAF8F3] border border-[#E2DBCD] p-3 sm:p-4 flex flex-col gap-3">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <div
+              className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#ECE7DB]"
+              role="group"
+              aria-label="Play mode"
             >
-              <Users className="w-3.5 h-3.5" />
-              <span>Local / Pass &amp; Play</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                sound.playClick();
-                onToggleOnlineMode(true);
-              }}
-              aria-pressed={isOnlineMode}
-              className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-all ${
-                isOnlineMode
-                  ? 'bg-[#2F6B4F] text-white shadow-sm'
-                  : 'text-[#5A605C] hover:text-[#1F2421]'
-              }`}
-            >
-              <Globe className="w-3.5 h-3.5" />
-              <span>Online Multiplayer</span>
-            </button>
-          </div>
-
-          {isOnlineMode && onlineRoom && (
-            <div className="flex flex-wrap items-center gap-1.5 text-xs">
-              <span className="px-2.5 py-1.5 rounded-lg bg-[#E8F3EC] border border-[#BFD9C9] font-mono-num font-bold text-[#1F563D]">
-                Room {onlineRoom.roomId} · {onlineRoom.connectedClientIds.length} online
-              </span>
               <button
                 type="button"
-                onClick={handleQuickCopyLink}
-                className="min-h-[34px] px-2.5 py-1 rounded-lg bg-white border border-[#CFC5B4] text-xs font-bold text-[#141816] hover:bg-[#EFECE3] flex items-center gap-1 cursor-pointer"
+                onClick={() => {
+                  sound.playClick();
+                  onToggleOnlineMode(false);
+                }}
+                aria-pressed={!isOnlineMode}
+                className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-all ${
+                  !isOnlineMode
+                    ? 'bg-white text-[#1F2421] shadow-sm'
+                    : 'text-[#5A605C] hover:text-[#1F2421]'
+                }`}
               >
-                {copiedQuick ? (
-                  <>
-                    <Check className="w-3.5 h-3.5 text-[#2F6B4F]" />
-                    <span>Copied!</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy className="w-3.5 h-3.5 text-[#2F6B4F]" />
-                    <span>Copy Invite Link</span>
-                  </>
-                )}
+                <Users className="w-3.5 h-3.5" />
+                <span>Local / Pass &amp; Play</span>
               </button>
               <button
                 type="button"
                 onClick={() => {
                   sound.playClick();
-                  onOpenInvite();
+                  onToggleOnlineMode(true);
                 }}
-                className="min-h-[34px] px-2.5 py-1 rounded-lg bg-[#2F6B4F] text-white text-xs font-bold hover:bg-[#275A42] flex items-center gap-1 cursor-pointer"
+                aria-pressed={isOnlineMode}
+                className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-all ${
+                  isOnlineMode
+                    ? 'bg-[#2F6B4F] text-white shadow-sm'
+                    : 'text-[#5A605C] hover:text-[#1F2421]'
+                }`}
               >
-                <Share2 className="w-3.5 h-3.5" />
-                <span>Invite</span>
+                <Globe className="w-3.5 h-3.5" />
+                <span>Online Multiplayer</span>
               </button>
             </div>
-          )}
+
+            {isOnlineMode && (
+              <span className="px-2.5 py-1.5 rounded-lg bg-[#E8F3EC] border border-[#BFD9C9] font-mono-num text-xs font-bold text-[#1F563D]">
+                {onlineRoom
+                  ? `Room ${onlineRoom.roomId} · ${onlineRoom.connectedClientIds.length} online`
+                  : 'Creating room...'}
+              </span>
+            )}
+          </div>
+
+          {/* Join an existing Room by Code */}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const cleaned = joinCodeDraft.trim().toUpperCase();
+              if (cleaned.length >= 4) {
+                sound.playClick();
+                onJoinRoomCode(cleaned);
+              }
+            }}
+            className="flex items-center gap-1.5 w-full sm:w-auto"
+          >
+            <input
+              type="text"
+              maxLength={10}
+              value={joinCodeDraft}
+              onChange={(e) => setJoinCodeDraft(e.target.value.toUpperCase())}
+              placeholder="Room code..."
+              aria-label="Join room code"
+              className="flex-1 sm:w-32 min-h-[36px] px-2.5 py-1 rounded-xl bg-white border border-[#CFC5B4] font-mono-num text-xs font-bold text-[#141816] placeholder:font-sans placeholder:font-normal placeholder:text-[#9CA09B] focus:outline-none focus:border-[#2F6B4F]"
+            />
+            <button
+              type="submit"
+              disabled={joinCodeDraft.trim().length < 4}
+              className="min-h-[36px] px-3 py-1 rounded-xl bg-[#EFECE3] border border-[#CFC5B4] text-xs font-bold text-[#141816] hover:bg-[#E2DBCD] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap"
+            >
+              Join Room
+            </button>
+          </form>
         </div>
 
-        {/* Join an existing Room by Code */}
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            const cleaned = joinCodeDraft.trim().toUpperCase();
-            if (cleaned.length >= 4) {
-              sound.playClick();
-              onJoinRoomCode(cleaned);
-            }
-          }}
-          className="flex items-center gap-1.5 w-full sm:w-auto"
-        >
-          <input
-            type="text"
-            maxLength={10}
-            value={joinCodeDraft}
-            onChange={(e) => setJoinCodeDraft(e.target.value.toUpperCase())}
-            placeholder="Room code..."
-            aria-label="Join room code"
-            className="flex-1 sm:w-32 min-h-[36px] px-2.5 py-1 rounded-xl bg-white border border-[#CFC5B4] font-mono-num text-xs font-bold text-[#141816] placeholder:font-sans placeholder:font-normal placeholder:text-[#9CA09B] focus:outline-none focus:border-[#2F6B4F]"
-          />
-          <button
-            type="submit"
-            disabled={joinCodeDraft.trim().length < 4}
-            className="min-h-[36px] px-3 py-1 rounded-xl bg-[#EFECE3] border border-[#CFC5B4] text-xs font-bold text-[#141816] hover:bg-[#E2DBCD] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap"
-          >
-            Join Room
-          </button>
-        </form>
+        {/* Always-visible Shareable Invite Link Bar when Online Multiplayer is active */}
+        {isOnlineMode && (
+          <div className="pt-2.5 border-t border-[#E6DFD2] flex flex-col sm:flex-row sm:items-center gap-2">
+            <span className="text-xs font-bold text-[#2C332F] shrink-0">
+              Shareable Invite Link:
+            </span>
+            {onlineRoom ? (
+              <div className="flex flex-1 flex-wrap sm:flex-nowrap items-center gap-1.5 min-w-0">
+                <input
+                  type="text"
+                  readOnly
+                  value={getInviteUrlForRoom(onlineRoom.roomId)}
+                  onFocus={(e) => e.currentTarget.select()}
+                  aria-label="Shareable online game link"
+                  className="flex-1 min-w-[160px] min-h-[36px] px-2.5 py-1 rounded-xl bg-white border border-[#CFC5B4] font-mono-num text-xs text-[#141816] focus:outline-none focus:border-[#2F6B4F]"
+                />
+                <button
+                  type="button"
+                  onClick={handleQuickCopyLink}
+                  className="min-h-[36px] px-3 py-1 rounded-xl bg-white border border-[#CFC5B4] text-xs font-bold text-[#141816] hover:bg-[#EFECE3] flex items-center gap-1.5 shrink-0 cursor-pointer"
+                >
+                  {copiedQuick ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-[#2F6B4F]" />
+                      <span>Copied!</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5 text-[#2F6B4F]" />
+                      <span>Copy Link</span>
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    sound.playClick();
+                    onOpenInvite();
+                  }}
+                  className="min-h-[36px] px-3 py-1 rounded-xl bg-[#2F6B4F] text-white text-xs font-bold hover:bg-[#275A42] flex items-center gap-1.5 shrink-0 cursor-pointer"
+                >
+                  <Share2 className="w-3.5 h-3.5" />
+                  <span>Invite</span>
+                </button>
+              </div>
+            ) : (
+              <span className="text-xs font-medium text-[#5A605C]">
+                Generating live multiplayer room link...
+              </span>
+            )}
+          </div>
+        )}
       </div>
 
       {/* 4-Game Selector Grid */}

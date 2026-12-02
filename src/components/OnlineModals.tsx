@@ -355,7 +355,49 @@ export const OnlineInviteModal: React.FC<OnlineInviteModalProps> = ({
     if (!isOpen) setCopied(false);
   }, [isOpen]);
 
-  if (!isOpen || !room) return null;
+  if (!isOpen) return null;
+
+  if (!room) {
+    return (
+      <div
+        className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-[#141816]/60"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="invite-modal-title"
+      >
+        <div className="w-full max-w-md rounded-2xl bg-[#FFFDF9] border-2 border-[#CFC5B4] shadow-2xl p-4 sm:p-5">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <div className="flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-[#2F6B4F]">
+                <Share2 className="w-3.5 h-3.5" />
+                <span>Online Multiplayer</span>
+              </div>
+              <h2
+                id="invite-modal-title"
+                className="mt-0.5 font-display text-lg sm:text-xl font-bold text-[#141816]"
+              >
+                Generating Live Invite Link...
+              </h2>
+              <p className="mt-1 text-xs text-[#5A605C]">
+                Setting up your live room so friends can join with a shareable link.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                sound.playClick();
+                onClose();
+              }}
+              aria-label="Close invite modal"
+              className="w-8 h-8 rounded-lg flex items-center justify-center text-[#3B423D] hover:bg-[#EFECE3] shrink-0 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   const inviteUrl = getInviteUrlForRoom(room.roomId);
   const isMono = room.settings.gameMode === 'monopoly';
