@@ -66,11 +66,12 @@ import {
   PlayerConfig,
   RoomGameEvent,
 } from './types/game';
+import { User, onAuthStateChanged } from 'firebase/auth';
+import { auth, signInWithGoogle } from './firebase';
 import {
-  P2PPeerRoomSession,
-  generateClientRoomCode,
-  isStaticHostingEnvironment,
-} from './utils/p2pRoom';
+  FirestoreRoomSession,
+  generateFirebaseRoomCode,
+} from './utils/firestoreRoom';
 import { sound } from './utils/sound';
 
 const INITIAL_PLAYER_CONFIGS: PlayerConfig[] = [
@@ -196,20 +197,23 @@ export default function App() {
   const [monopolyPropEvents, setMonopolyPropEvents] = useState<MonopolyPropEvent[]>([]);
   const [activeMonopolyTx, setActiveMonopolyTx] = useState<MonopolyTransaction | null>(null);
 
-  // Online Multiplayer State
-  const [localClientId] = useState<string>(() => getOrCreateClientId());
+  // Online Multiplayer State (Firebase Auth + Firestore)
+  const [sessionClientId] = useState<string>(() => getOrCreateClientId());
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(() => auth.currentUser);
+  const [authReady, setAuthReady] = useState<boolean>(false);
+  const [authBusy, setAuthBusy] = useState<boolean>(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const localClientId = firebaseUser?.uid ?? sessionClientId;
   const [isOnlineMode, setIsOnlineMode] = useState<boolean>(false);
   const [onlineRoom, setOnlineRoom] = useState<OnlineRoomState | null>(null);
   const [joiningRoomId, setJoiningRoomId] = useState<string | null>(null);
   const [roomError, setRoomError] = useState<string | null>(null);
   const [inviteModalOpen, setInviteModalOpen] = useState<boolean>(false);
 
-  const wsRef = useRef<WebSocket | null>(null);
-  const wsOutboxRef = useRef<Record<string, any>[]>([]);
-  const wsOpenedRef = useRef<boolean>(false);
-  const wsUnsupportedRef = useRef<boolean>(isStaticHostingEnvironment());
-  const wsConnectTimerRef = useRef<number | null>(null);
-  const p2pSessionRef = useRef<P2PPeerRoomSession | null>(null);
+  const firestoreSessionRef = useRef<FirestoreRoomSession | null>(null);
+  const pendingCreateRef = useRef<Record<string, any> | null>(null);
+  const pendingJoinCodeRef = useRef<string | null>(null);
+  const autoJoinedRoomRef = useRef<string | null>(null);
   const onlineRoomRef = useRef<OnlineRoomState | null>(null);
   onlineRoomRef.current = onlineRoom;
   const lastProcessedSeqRef = useRef<number>(0);
@@ -316,152 +320,131 @@ export default function App() {
     }
   }, []);
 
-  const dispatchViaP2P = useCallback(
-    (payload: Record<string, any>) => {
+  const sendWsPayload = useCallback(
+    (rawPayload: unknown) => {
+      const payload = rawPayload as Record<string, any>;
       const msgType = String(payload.type || '');
+
       if (msgType === 'CREATE_ROOM') {
-        p2pSessionRef.current?.destroy();
-        const session = new P2PPeerRoomSession(handleTransportMessage);
-        p2pSessionRef.current = session;
-        session.createHostRoom(payload);
+        if (!auth.currentUser) {
+          pendingCreateRef.current = payload;
+          return;
+        }
+        pendingCreateRef.current = null;
+        firestoreSessionRef.current?.destroy();
+        const session = new FirestoreRoomSession(handleTransportMessage);
+        firestoreSessionRef.current = session;
+        void session.createHostRoom(payload);
         return;
       }
+
       if (msgType === 'JOIN_ROOM') {
-        p2pSessionRef.current?.destroy();
-        const session = new P2PPeerRoomSession(handleTransportMessage);
-        p2pSessionRef.current = session;
-        session.joinRemoteRoom(
-          String(payload.roomId || ''),
-          String(payload.clientId || '')
-        );
+        const roomId = String(payload.roomId || '').trim().toUpperCase();
+        if (!roomId) return;
+        if (!auth.currentUser) {
+          pendingJoinCodeRef.current = roomId;
+          return;
+        }
+        pendingJoinCodeRef.current = null;
+        firestoreSessionRef.current?.destroy();
+        const session = new FirestoreRoomSession(handleTransportMessage);
+        firestoreSessionRef.current = session;
+        void session.joinRemoteRoom(roomId);
         return;
       }
+
       if (msgType === 'LEAVE_ROOM') {
-        p2pSessionRef.current?.send(payload);
-        p2pSessionRef.current?.destroy();
-        p2pSessionRef.current = null;
+        const session = firestoreSessionRef.current;
+        firestoreSessionRef.current = null;
+        if (session) {
+          void session.send(payload).finally(() => session.destroy());
+        }
         return;
       }
-      p2pSessionRef.current?.send(payload);
+
+      if (firestoreSessionRef.current) {
+        void firestoreSessionRef.current.send(payload);
+      }
     },
     [handleTransportMessage]
   );
 
-  const sendWsPayload = useCallback(
-    (rawPayload: unknown) => {
-      const payload = rawPayload as Record<string, any>;
-      if (wsUnsupportedRef.current || p2pSessionRef.current) {
-        dispatchViaP2P(payload);
-        return;
-      }
+  const handleSignInGoogle = useCallback(async () => {
+    setAuthError(null);
+    setAuthBusy(true);
+    try {
+      await signInWithGoogle();
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Google sign-in was cancelled or blocked.';
+      setAuthError(message);
+    } finally {
+      setAuthBusy(false);
+    }
+  }, []);
 
-      const ws = wsRef.current;
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify(payload));
-        return;
-      }
-      wsOutboxRef.current.push(payload);
-      if (ws && ws.readyState === WebSocket.CONNECTING) {
-        return;
-      }
-
-      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const socket = new WebSocket(`${proto}//${window.location.host}/ws`);
-      wsRef.current = socket;
-      wsOpenedRef.current = false;
-
-      const clearConnectTimer = () => {
-        if (wsConnectTimerRef.current !== null) {
-          window.clearTimeout(wsConnectTimerRef.current);
-          wsConnectTimerRef.current = null;
-        }
-      };
-
-      const failoverToP2P = () => {
-        clearConnectTimer();
-        wsUnsupportedRef.current = true;
-        if (wsRef.current === socket) {
-          wsRef.current = null;
-        }
-        const queued = [...wsOutboxRef.current];
-        wsOutboxRef.current = [];
-        queued.forEach((item) => dispatchViaP2P(item));
-      };
-
-      clearConnectTimer();
-      wsConnectTimerRef.current = window.setTimeout(() => {
-        if (!wsOpenedRef.current && wsRef.current === socket) {
-          try {
-            socket.close();
-          } catch {
-            // ignore
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (user) => {
+      setFirebaseUser(user);
+      setAuthReady(true);
+      if (user) {
+        setAuthError(null);
+        if (pendingJoinCodeRef.current) {
+          const code = pendingJoinCodeRef.current;
+          pendingJoinCodeRef.current = null;
+          sendWsPayload({
+            type: 'JOIN_ROOM',
+            roomId: code,
+            clientId: user.uid,
+          });
+        } else if (pendingCreateRef.current) {
+          const draft = pendingCreateRef.current;
+          pendingCreateRef.current = null;
+          const patchedConfigs = Array.isArray(draft.playerConfigs)
+            ? (draft.playerConfigs as PlayerConfig[]).map((cfg, idx) =>
+                idx === 0 && !cfg.isBot
+                  ? {
+                      ...cfg,
+                      name:
+                        cfg.name === 'Player 1' && user.displayName
+                          ? user.displayName.split(' ')[0].slice(0, 18)
+                          : cfg.name,
+                      ownerClientId: user.uid,
+                    }
+                  : cfg
+              )
+            : draft.playerConfigs;
+          if (Array.isArray(patchedConfigs)) {
+            setPlayerConfigs(patchedConfigs);
           }
-          failoverToP2P();
+          const patchedSnap = draft.snapshot
+            ? {
+                ...(draft.snapshot as OnlineGameSnapshot),
+                players: (draft.snapshot as OnlineGameSnapshot).players.map((p, idx) =>
+                  idx === 0 && !p.isBot ? { ...p, ownerClientId: user.uid } : p
+                ),
+              }
+            : null;
+          if (patchedSnap) {
+            setPlayers(patchedSnap.players);
+          }
+          sendWsPayload({
+            ...draft,
+            clientId: user.uid,
+            playerConfigs: patchedConfigs,
+            snapshot: patchedSnap,
+          });
         }
-      }, 1800);
-
-      socket.onopen = () => {
-        clearConnectTimer();
-        wsOpenedRef.current = true;
-        const queued = [...wsOutboxRef.current];
-        wsOutboxRef.current = [];
-        queued.forEach((item) => socket.send(JSON.stringify(item)));
-      };
-
-      socket.onmessage = (ev) => {
-        try {
-          const msg = JSON.parse(String(ev.data)) as Record<string, any>;
-          handleTransportMessage(msg);
-        } catch {
-          // Ignore malformed messages
-        }
-      };
-
-      socket.onerror = () => {
-        if (!wsOpenedRef.current) {
-          failoverToP2P();
-        }
-      };
-
-      socket.onclose = () => {
-        clearConnectTimer();
-        if (wsRef.current === socket) {
-          wsRef.current = null;
-        }
-        if (!wsOpenedRef.current) {
-          failoverToP2P();
-          return;
-        }
-        const activeRoom = onlineRoomRef.current;
-        if (activeRoom) {
-          window.setTimeout(() => {
-            if (onlineRoomRef.current?.roomId === activeRoom.roomId) {
-              sendWsPayload({
-                type: 'JOIN_ROOM',
-                roomId: activeRoom.roomId,
-                clientId: localClientId,
-              });
-            }
-          }, 1400);
-        }
-      };
-    },
-    [localClientId, handleTransportMessage, dispatchViaP2P]
-  );
+      }
+    });
+    return () => unsub();
+  }, [sendWsPayload]);
 
   useEffect(() => {
     return () => {
-      if (wsConnectTimerRef.current !== null) {
-        window.clearTimeout(wsConnectTimerRef.current);
-        wsConnectTimerRef.current = null;
-      }
-      if (wsRef.current) {
-        wsRef.current.close();
-        wsRef.current = null;
-      }
-      if (p2pSessionRef.current) {
-        p2pSessionRef.current.destroy();
-        p2pSessionRef.current = null;
+      if (firestoreSessionRef.current) {
+        firestoreSessionRef.current.destroy();
+        firestoreSessionRef.current = null;
       }
     };
   }, []);
@@ -767,12 +750,14 @@ export default function App() {
 
   const leaveOnlineRoom = useCallback(() => {
     const active = onlineRoomRef.current;
-    wsOutboxRef.current = [];
+    pendingCreateRef.current = null;
+    pendingJoinCodeRef.current = null;
+    autoJoinedRoomRef.current = null;
     if (active) {
       sendWsPayload({ type: 'LEAVE_ROOM', roomId: active.roomId });
-    } else if (p2pSessionRef.current) {
-      p2pSessionRef.current.destroy();
-      p2pSessionRef.current = null;
+    } else if (firestoreSessionRef.current) {
+      firestoreSessionRef.current.destroy();
+      firestoreSessionRef.current = null;
     }
     setOnlineRoom(null);
     setIsOnlineMode(false);
@@ -3052,13 +3037,21 @@ export default function App() {
     [localClientId, sendWsPayload]
   );
 
-  // Unified Roll Dispatcher (Online routes through server RNG; Local runs directly)
+  // Unified Roll Dispatcher (Online routes through Firestore transactions; Local runs directly)
   const executeRoll = useCallback(() => {
     if (onlineRoomRef.current) {
       if (isRolling || isAnimatingTurn || winner || monopolyAuction || monopolyTradeOpen) {
         return;
       }
       if (gameMode === 'ludo' && ludoPendingRoll !== null) return;
+      const active = players[currentPlayerIndex];
+      const allowed = Boolean(
+        active &&
+          (active.isBot
+            ? onlineRoomRef.current.hostClientId === localClientId
+            : active.ownerClientId === localClientId)
+      );
+      if (!allowed) return;
       sendGameIntent({ kind: 'ROLL_DICE' });
       return;
     }
@@ -3077,6 +3070,9 @@ export default function App() {
     monopolyAuction,
     monopolyTradeOpen,
     ludoPendingRoll,
+    players,
+    currentPlayerIndex,
+    localClientId,
     sendGameIntent,
     executeMonopolyRoll,
     executeLudoRoll,
@@ -3361,6 +3357,8 @@ export default function App() {
           }
         } else if (rosterChanged) {
           setPlayers(snap.players);
+          setTurnStatusText(snap.turnStatusText);
+          setPlayerCount(room.settings.playerCount);
         } else {
           // Always sync player ownership / names / characters if someone joined mid-animation
           setPlayers((prev) =>
@@ -3385,19 +3383,20 @@ export default function App() {
 
   applyRoomStateRef.current = applyIncomingRoomState;
 
-  // Auto-join ?room=XXXXXX on initial load
+  // Auto-join ?room=XXXXXX on initial load once Firebase Auth finishes initializing
   useEffect(() => {
+    if (!authReady) return;
     const params = new URLSearchParams(window.location.search);
     const code = params.get('room')?.trim().toUpperCase();
-    if (code) {
-      setJoiningRoomId(code);
-      sendWsPayload({
-        type: 'JOIN_ROOM',
-        roomId: code,
-        clientId: localClientId,
-      });
-    }
-  }, [localClientId, sendWsPayload]);
+    if (!code || autoJoinedRoomRef.current === code) return;
+    autoJoinedRoomRef.current = code;
+    setJoiningRoomId(code);
+    sendWsPayload({
+      type: 'JOIN_ROOM',
+      roomId: code,
+      clientId: firebaseUser?.uid ?? sessionClientId,
+    });
+  }, [authReady, firebaseUser, sessionClientId, sendWsPayload]);
 
   const handleToggleOnlineMode = useCallback(
     (enableOnline: boolean) => {
@@ -3413,7 +3412,7 @@ export default function App() {
       setPlayerConfigs(seededConfigs);
       sendWsPayload({
         type: 'CREATE_ROOM',
-        requestedRoomId: generateClientRoomCode(),
+        requestedRoomId: generateFirebaseRoomCode(),
         clientId: localClientId,
         phase: 'SETUP',
         settings: currentSettingsObj,
@@ -3485,13 +3484,16 @@ export default function App() {
     setInviteModalOpen(true);
     sendWsPayload({
       type: 'CREATE_ROOM',
-      requestedRoomId: generateClientRoomCode(),
+      requestedRoomId: generateFirebaseRoomCode(),
       clientId: localClientId,
       phase,
       settings: currentSettingsObj,
       playerConfigs: seededConfigs,
       snapshot: promotedSnap,
     });
+    if (!auth.currentUser) {
+      void handleSignInGoogle();
+    }
   }, [
     playerConfigs,
     localClientId,
@@ -3499,6 +3501,7 @@ export default function App() {
     phase,
     currentSettingsObj,
     sendWsPayload,
+    handleSignInGoogle,
   ]);
 
   const handleStartOrOnlineStart = useCallback(() => {
@@ -3583,9 +3586,7 @@ export default function App() {
           const canControlBidder = Boolean(
             turnBidder &&
               !turnBidder.isBot &&
-              (!onlineRoom ||
-                !turnBidder.ownerClientId ||
-                turnBidder.ownerClientId === localClientId)
+              (!onlineRoom || turnBidder.ownerClientId === localClientId)
           );
           if (canControlBidder && turnBidder) {
             sound.playClick();
@@ -3601,9 +3602,7 @@ export default function App() {
         const canControlActive = Boolean(
           active &&
             !active.isBot &&
-            (!onlineRoom ||
-              !active.ownerClientId ||
-              active.ownerClientId === localClientId)
+            (!onlineRoom || active.ownerClientId === localClientId)
         );
         if (canControlActive && !isAnimatingTurn && !isRolling) {
           executeRoll();
@@ -3636,10 +3635,19 @@ export default function App() {
   const canControlActivePlayer = Boolean(
     activePlayer &&
       !activePlayer.isBot &&
-      (!onlineRoom ||
-        !activePlayer.ownerClientId ||
-        activePlayer.ownerClientId === localClientId)
+      (!onlineRoom || activePlayer.ownerClientId === localClientId)
   );
+  const localSeatedPlayer = useMemo(
+    () => (onlineRoom ? players.find((p) => p.ownerClientId === localClientId) : undefined),
+    [onlineRoom, players, localClientId]
+  );
+
+  useEffect(() => {
+    if (localSeatedPlayer?.id && phase === 'PLAYING') {
+      setCameraRecenterTick((t) => t + 1);
+    }
+  }, [localSeatedPlayer?.id, phase]);
+
   const needsSeatClaim = Boolean(
     onlineRoom &&
       (onlineRoom.phase === 'SETUP'
@@ -3979,6 +3987,10 @@ export default function App() {
             isOnlineMode={isOnlineMode}
             onlineRoom={onlineRoom}
             localClientId={localClientId}
+            isFirebaseSignedIn={Boolean(firebaseUser)}
+            authBusy={authBusy}
+            authError={authError}
+            onSignInGoogle={handleSignInGoogle}
             onToggleOnlineMode={handleToggleOnlineMode}
             onJoinRoomCode={handleJoinRoomCode}
             onOpenInvite={() => setInviteModalOpen(true)}
@@ -4003,6 +4015,7 @@ export default function App() {
               totalSquares={totalSquares}
               players={players}
               currentPlayerIndex={currentPlayerIndex}
+              perspectivePlayerId={localSeatedPlayer?.id}
               activeTraversal={activeTraversal}
               highlightedConnectionId={highlightedConnectionId}
               winnerId={winner?.id ?? null}
@@ -4489,6 +4502,10 @@ export default function App() {
           roomError={roomError}
           joiningRoomId={joiningRoomId}
           localClientId={localClientId}
+          needsAuth={Boolean((joiningRoomId || pendingJoinCodeRef.current) && authReady && !firebaseUser)}
+          authBusy={authBusy}
+          authError={authError}
+          onSignIn={handleSignInGoogle}
           onClaimSeat={handleClaimOnlineSeat}
           onLeaveRoom={leaveOnlineRoom}
         />
@@ -4498,6 +4515,10 @@ export default function App() {
         isOpen={inviteModalOpen}
         room={onlineRoom}
         localClientId={localClientId}
+        needsAuth={Boolean(inviteModalOpen && !onlineRoom && authReady && !firebaseUser)}
+        authBusy={authBusy}
+        authError={authError}
+        onSignIn={handleSignInGoogle}
         onClose={() => setInviteModalOpen(false)}
       />
     </div>

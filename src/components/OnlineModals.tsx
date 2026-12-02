@@ -32,6 +32,10 @@ interface OnlineJoinModalProps {
   roomError: string | null;
   joiningRoomId: string | null;
   localClientId: string;
+  needsAuth?: boolean;
+  authBusy?: boolean;
+  authError?: string | null;
+  onSignIn?: () => void;
   onClaimSeat: (name: string, characterId: CharacterId) => void;
   onLeaveRoom: () => void;
 }
@@ -41,6 +45,10 @@ export const OnlineJoinModal: React.FC<OnlineJoinModalProps> = ({
   roomError,
   joiningRoomId,
   localClientId,
+  needsAuth = false,
+  authBusy = false,
+  authError = null,
+  onSignIn,
   onClaimSeat,
   onLeaveRoom,
 }) => {
@@ -116,7 +124,7 @@ export const OnlineJoinModal: React.FC<OnlineJoinModalProps> = ({
     }));
   }, [room, localClientId]);
 
-  if (!room && !roomError && !joiningRoomId) return null;
+  if (!room && !roomError && !joiningRoomId && !needsAuth) return null;
 
   return (
     <div
@@ -146,22 +154,46 @@ export const OnlineJoinModal: React.FC<OnlineJoinModalProps> = ({
               id="join-room-title"
               className="mt-2 font-display text-lg sm:text-xl font-bold text-[#141816]"
             >
-              {roomError ? 'Unable to Join Game' : 'Connecting to Game Room...'}
+              {needsAuth
+                ? 'Sign In to Join Live Match'
+                : roomError
+                  ? 'Unable to Join Game'
+                  : 'Connecting to Game Room...'}
             </h2>
             <p className="mt-1.5 text-xs sm:text-sm text-[#4C524E]">
-              {roomError || 'Fetching live game state and available characters...'}
+              {needsAuth
+                ? 'Sign in with Google so your character and turns sync across your device in real time.'
+                : roomError || 'Fetching live game state and available characters...'}
             </p>
-            <div className="mt-5 flex justify-end">
+            {authError && (
+              <div className="mt-3 rounded-xl border border-[#D98245] bg-[#FDF1E8] px-3 py-2 text-xs font-semibold text-[#7A3107]">
+                {authError}
+              </div>
+            )}
+            <div className="mt-5 flex items-center justify-end gap-2">
               <button
                 type="button"
                 onClick={() => {
                   sound.playClick();
                   onLeaveRoom();
                 }}
-                className="min-h-[40px] px-4 py-2 rounded-xl bg-[#2F6B4F] text-white text-xs sm:text-sm font-bold hover:bg-[#275A42] cursor-pointer"
+                className="min-h-[40px] px-4 py-2 rounded-xl bg-[#EFECE3] border border-[#D7CFC1] text-xs sm:text-sm font-bold text-[#141816] hover:bg-[#E2DBCD] cursor-pointer"
               >
                 Back to Home
               </button>
+              {needsAuth && onSignIn && (
+                <button
+                  type="button"
+                  disabled={authBusy}
+                  onClick={() => {
+                    sound.playClick();
+                    onSignIn();
+                  }}
+                  className="min-h-[40px] px-5 py-2 rounded-xl bg-[#2F6B4F] text-white text-xs sm:text-sm font-bold shadow-[0_3px_0_#1D4734] hover:bg-[#275A42] disabled:opacity-50 cursor-pointer"
+                >
+                  {authBusy ? 'Signing in...' : 'Continue with Google'}
+                </button>
+              )}
             </div>
           </div>
         ) : (
@@ -340,6 +372,10 @@ interface OnlineInviteModalProps {
   isOpen: boolean;
   room: OnlineRoomState | null;
   localClientId: string;
+  needsAuth?: boolean;
+  authBusy?: boolean;
+  authError?: string | null;
+  onSignIn?: () => void;
   onClose: () => void;
 }
 
@@ -347,6 +383,10 @@ export const OnlineInviteModal: React.FC<OnlineInviteModalProps> = ({
   isOpen,
   room,
   localClientId,
+  needsAuth = false,
+  authBusy = false,
+  authError = null,
+  onSignIn,
   onClose,
 }) => {
   const [copied, setCopied] = useState(false);
@@ -376,10 +416,12 @@ export const OnlineInviteModal: React.FC<OnlineInviteModalProps> = ({
                 id="invite-modal-title"
                 className="mt-0.5 font-display text-lg sm:text-xl font-bold text-[#141816]"
               >
-                Generating Live Invite Link...
+                {needsAuth ? 'Sign In to Create Invite Link' : 'Generating Live Invite Link...'}
               </h2>
               <p className="mt-1 text-xs text-[#5A605C]">
-                Setting up your live room so friends can join with a shareable link.
+                {needsAuth
+                  ? 'Sign in with Google so friends can join this live match from any device.'
+                  : 'Setting up your live room so friends can join with a shareable link.'}
               </p>
             </div>
             <button
@@ -394,6 +436,36 @@ export const OnlineInviteModal: React.FC<OnlineInviteModalProps> = ({
               <X className="w-4 h-4" />
             </button>
           </div>
+          {authError && (
+            <div className="mt-3 rounded-xl border border-[#D98245] bg-[#FDF1E8] px-3 py-2 text-xs font-semibold text-[#7A3107]">
+              {authError}
+            </div>
+          )}
+          {needsAuth && onSignIn && (
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  sound.playClick();
+                  onClose();
+                }}
+                className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#EFECE3] border border-[#D7CFC1] text-xs font-bold text-[#141816] hover:bg-[#E2DBCD] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={authBusy}
+                onClick={() => {
+                  sound.playClick();
+                  onSignIn();
+                }}
+                className="min-h-[38px] px-4 py-1.5 rounded-xl bg-[#2F6B4F] text-white text-xs font-bold shadow-[0_3px_0_#1D4734] hover:bg-[#275A42] disabled:opacity-50 cursor-pointer"
+              >
+                {authBusy ? 'Signing in...' : 'Continue with Google'}
+              </button>
+            </div>
+          )}
         </div>
       </div>
     );
@@ -587,6 +659,13 @@ export const OnlineInviteModal: React.FC<OnlineInviteModalProps> = ({
                 </div>
               );
             })}
+            {room.phase === 'PLAYING' &&
+              roster.length < room.settings.playerCount && (
+                <div className="rounded-xl border border-dashed border-[#CFC5B4] bg-[#FAF8F3] px-3 py-2 text-[11px] font-semibold text-[#4C524E]">
+                  {room.settings.playerCount - roster.length} invited spot
+                  {room.settings.playerCount - roster.length > 1 ? 's' : ''} open — friends joining with this link will appear right on the board!
+                </div>
+              )}
           </div>
         </div>
 

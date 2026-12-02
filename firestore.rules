@@ -1,0 +1,230 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Default deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Connection health sentinel
+    match /test/{docId} {
+      allow get: if docId == 'connection';
+      allow list, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 4
+        && id.size() <= 16
+        && id.matches('^[A-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidSettings(s) {
+      return s is map
+        && s.keys().hasAll([
+          'gameMode',
+          'totalSquares',
+          'playerCount',
+          'finishRule',
+          'monopolyStartingCash',
+          'monopolyFreeParkingPot',
+          'ludoTokensPerPlayer'
+        ])
+        && s.keys().hasOnly([
+          'gameMode',
+          'totalSquares',
+          'playerCount',
+          'finishRule',
+          'monopolyStartingCash',
+          'monopolyFreeParkingPot',
+          'ludoTokensPerPlayer'
+        ])
+        && s.gameMode in ['snakes', 'slides', 'monopoly', 'ludo']
+        && s.totalSquares is int && s.totalSquares >= 20 && s.totalSquares <= 200
+        && s.playerCount is int && s.playerCount >= 2 && s.playerCount <= 6
+        && s.finishRule in ['exact_stay', 'exact_bounce', 'any_reach']
+        && s.monopolyStartingCash is int && s.monopolyStartingCash >= 500 && s.monopolyStartingCash <= 5000
+        && s.monopolyFreeParkingPot is bool
+        && s.ludoTokensPerPlayer is int && (s.ludoTokensPerPlayer == 2 || s.ludoTokensPerPlayer == 4);
+    }
+
+    function isValidRoom(data) {
+      return data.keys().hasAll([
+          'roomId',
+          'hostUid',
+          'hostName',
+          'phase',
+          'seq',
+          'checkpointSeq',
+          'settings',
+          'playerConfigs',
+          'connectedUids',
+          'snapshot',
+          'lastEvent',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'roomId',
+          'hostUid',
+          'hostName',
+          'phase',
+          'seq',
+          'checkpointSeq',
+          'settings',
+          'playerConfigs',
+          'connectedUids',
+          'snapshot',
+          'lastEvent',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.roomId)
+        && data.hostUid is string && data.hostUid.size() >= 1 && data.hostUid.size() <= 128
+        && data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 32
+        && data.phase in ['SETUP', 'PLAYING', 'GAME_OVER']
+        && data.seq is int && data.seq >= 1
+        && data.checkpointSeq is int && data.checkpointSeq >= 0
+        && isValidSettings(data.settings)
+        && data.playerConfigs is list
+        && data.playerConfigs.size() >= 2
+        && data.playerConfigs.size() <= 6
+        && data.playerConfigs[0] is map
+        && data.connectedUids is list
+        && data.connectedUids.size() <= 6
+        && (data.connectedUids.size() == 0 || data.connectedUids[0] is string)
+        && (data.snapshot == null || (
+          data.snapshot is map
+          && data.snapshot.players is list
+          && data.snapshot.players.size() >= 1
+          && data.snapshot.players.size() <= 6
+          && data.snapshot.turnStatusText is string
+          && data.snapshot.turnStatusText.size() <= 160
+        ))
+        && (data.lastEvent == null || (
+          data.lastEvent is map
+          && data.lastEvent.keys().hasAll(['seq', 'controllerUid', 'event'])
+          && data.lastEvent.keys().hasOnly(['seq', 'controllerUid', 'event'])
+          && data.lastEvent.seq is int
+          && data.lastEvent.controllerUid is string
+          && data.lastEvent.controllerUid.size() >= 1
+          && data.lastEvent.controllerUid.size() <= 128
+          && data.lastEvent.event is map
+        ))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isRoomParticipant(room) {
+      return request.auth.uid == room.hostUid
+        || (request.auth.uid in room.connectedUids);
+    }
+
+    match /rooms/{roomId} {
+      // Any verified user with the invited roomId can read the room to check open seats & play
+      allow get: if isVerifiedUser() && isValidId(roomId);
+      // Never allow scraping/listing all active rooms
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isValidId(roomId)
+        && isValidRoom(incoming())
+        && incoming().roomId == roomId
+        && incoming().hostUid == request.auth.uid
+        && incoming().phase in ['SETUP', 'PLAYING']
+        && incoming().seq == 1
+        && incoming().checkpointSeq == 1
+        && incoming().connectedUids.size() >= 1
+        && incoming().connectedUids[0] == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(roomId)
+        && isValidRoom(incoming())
+        && incoming().roomId == existing().roomId
+        && incoming().hostUid == existing().hostUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Host manages lobby settings, starts game, or returns to setup
+          (
+            request.auth.uid == existing().hostUid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'phase',
+              'settings',
+              'playerConfigs',
+              'snapshot',
+              'lastEvent',
+              'seq',
+              'checkpointSeq',
+              'connectedUids',
+              'updatedAt'
+            ])
+          )
+          ||
+          // Action 2: Participant or invited joiner joins, leaves, or claims an open seat/character (blocked after GAME_OVER)
+          (
+            existing().phase != 'GAME_OVER'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'playerConfigs',
+              'settings',
+              'snapshot',
+              'connectedUids',
+              'seq',
+              'checkpointSeq',
+              'updatedAt'
+            ])
+          )
+          ||
+          // Action 3: Room participant emits a turn event (must be signed with caller's UID)
+          (
+            existing().phase == 'PLAYING'
+            && isRoomParticipant(existing())
+            && incoming().lastEvent != null
+            && incoming().lastEvent.controllerUid == request.auth.uid
+            && incoming().seq == existing().seq + 1
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'lastEvent',
+              'seq',
+              'updatedAt'
+            ])
+          )
+          ||
+          // Action 4: Room participant saves settled board snapshot checkpoint (locked once GAME_OVER)
+          (
+            existing().phase == 'PLAYING'
+            && isRoomParticipant(existing())
+            && incoming().checkpointSeq >= existing().checkpointSeq
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'phase',
+              'snapshot',
+              'checkpointSeq',
+              'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(roomId)
+        && request.auth.uid == existing().hostUid;
+    }
+  }
+}

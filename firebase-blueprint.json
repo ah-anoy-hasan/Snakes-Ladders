@@ -1,0 +1,94 @@
+{
+  "entities": {
+    "Room": {
+      "title": "OnlineGameRoom",
+      "description": "Shared real-time multiplayer tabletop room synchronized across devices via Firestore.",
+      "type": "object",
+      "properties": {
+        "roomId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 16,
+          "pattern": "^[A-Z0-9_\\-]+$",
+          "description": "Short room code shared in the invite link."
+        },
+        "hostUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the room creator."
+        },
+        "hostName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "description": "Display nickname of the room creator."
+        },
+        "phase": {
+          "type": "string",
+          "enum": ["SETUP", "PLAYING", "GAME_OVER"],
+          "description": "Current match lifecycle phase."
+        },
+        "seq": {
+          "type": "integer",
+          "description": "Monotonically increasing sequence counter for deterministic room updates and moves."
+        },
+        "checkpointSeq": {
+          "type": "integer",
+          "description": "Sequence number of the most recent persisted board snapshot."
+        },
+        "settings": {
+          "type": "object",
+          "description": "Match configuration chosen by the host (gameMode, totalSquares, playerCount, finishRule, Monopoly/Ludo options)."
+        },
+        "playerConfigs": {
+          "type": "array",
+          "description": "Bounded up to 6 player slot configurations with owner UIDs and unique character picks."
+        },
+        "connectedUids": {
+          "type": "array",
+          "description": "Bounded up to 6 active participant Firebase UIDs currently connected to the room."
+        },
+        "snapshot": {
+          "type": "object",
+          "description": "Live serialized game board snapshot or null during setup."
+        },
+        "lastEvent": {
+          "type": "object",
+          "description": "Latest deterministic turn action event (seq, controllerUid, event) or null."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the room was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the room was last updated."
+        }
+      },
+      "required": [
+        "roomId",
+        "hostUid",
+        "hostName",
+        "phase",
+        "seq",
+        "checkpointSeq",
+        "settings",
+        "playerConfigs",
+        "connectedUids",
+        "snapshot",
+        "lastEvent",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/Room" },
+      "description": "Live multiplayer tabletop room document keyed by invite room code."
+    }
+  }
+}

@@ -44,7 +44,7 @@ export const MonopolyAuctionModal: React.FC<MonopolyAuctionModalProps> = ({
   const canControlHumanBidder = Boolean(
     turnBidder &&
       !turnBidder.isBot &&
-      (!isOnline || !turnBidder.ownerClientId || turnBidder.ownerClientId === localClientId)
+      (!isOnline || turnBidder.ownerClientId === localClientId)
   );
 
   // Smart automated Bot bidding turn inside Auction (only Host executes in Online mode)
