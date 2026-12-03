@@ -273,6 +273,7 @@ export interface OnlineRoomState {
   roomId: string;
   hostClientId: string;
   seq: number;
+  checkpointSeq?: number;
   phase: GamePhase;
   settings: OnlineRoomSettings;
   playerConfigs: PlayerConfig[];

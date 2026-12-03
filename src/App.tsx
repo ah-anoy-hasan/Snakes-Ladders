@@ -210,9 +210,12 @@ export default function App() {
   const editingNameSeatRef = useRef<number | null>(null);
   const onlineRoomRef = useRef<OnlineRoomState | null>(null);
   onlineRoomRef.current = onlineRoom;
-  const lastProcessedSeqRef = useRef<number>(0);
+  const lastProcessedEventSeqRef = useRef<number>(0);
+  const lastAppliedCheckpointSeqRef = useRef<number>(0);
   const pendingCheckpointSeqRef = useRef<number | null>(null);
   const hydratedPlayingRoomRef = useRef<string | null>(null);
+  const intentInFlightRef = useRef<boolean>(false);
+  const intentTimerRef = useRef<number | null>(null);
   const isAnimatingRef = useRef<boolean>(false);
   isAnimatingRef.current = isAnimatingTurn || isRolling;
   const eventQueueRef = useRef<
@@ -222,6 +225,14 @@ export default function App() {
   const applyRoomStateRef = useRef<(room: OnlineRoomState, fromCreate?: boolean) => void>(
     () => {}
   );
+
+  const clearIntentPending = useCallback(() => {
+    intentInFlightRef.current = false;
+    if (intentTimerRef.current !== null) {
+      window.clearTimeout(intentTimerRef.current);
+      intentTimerRef.current = null;
+    }
+  }, []);
 
   const gameSessionRef = useRef<number>(0);
   const consecutiveSixesRef = useRef<number>(0);
@@ -294,25 +305,31 @@ export default function App() {
     []
   );
 
-  const handleTransportMessage = useCallback((msg: Record<string, any>) => {
-    if (msg.type === 'ROOM_CREATED' && msg.room) {
-      applyRoomStateRef.current(msg.room as OnlineRoomState, true);
-    } else if (msg.type === 'ROOM_STATE' && msg.room) {
-      applyRoomStateRef.current(msg.room as OnlineRoomState, false);
-    } else if (msg.type === 'ROOM_EVENT' && msg.event) {
-      const seq = Number(msg.seq || 0);
-      if (seq <= lastProcessedSeqRef.current) return;
-      lastProcessedSeqRef.current = seq;
-      eventQueueRef.current.push({
-        seq,
-        controllerClientId: String(msg.controllerClientId || ''),
-        event: msg.event as RoomGameEvent,
-      });
-      processEventQueueRef.current();
-    } else if (msg.type === 'ROOM_ERROR') {
-      setRoomError(String(msg.message || 'Connection error'));
-    }
-  }, []);
+  const handleTransportMessage = useCallback(
+    (msg: Record<string, any>) => {
+      if (msg.type === 'ROOM_CREATED' && msg.room) {
+        applyRoomStateRef.current(msg.room as OnlineRoomState, true);
+      } else if (msg.type === 'ROOM_STATE' && msg.room) {
+        applyRoomStateRef.current(msg.room as OnlineRoomState, false);
+      } else if (msg.type === 'ROOM_EVENT' && msg.event) {
+        const seq = Number(msg.seq || 0);
+        if (seq <= lastProcessedEventSeqRef.current) return;
+        lastProcessedEventSeqRef.current = seq;
+        clearIntentPending();
+        setRoomError(null);
+        eventQueueRef.current.push({
+          seq,
+          controllerClientId: String(msg.controllerClientId || ''),
+          event: msg.event as RoomGameEvent,
+        });
+        processEventQueueRef.current();
+      } else if (msg.type === 'ROOM_ERROR') {
+        clearIntentPending();
+        setRoomError(String(msg.message || 'Connection error'));
+      }
+    },
+    [clearIntentPending]
+  );
 
   const sendWsPayload = useCallback(
     (rawPayload: unknown) => {
@@ -359,6 +376,9 @@ export default function App() {
     return () => {
       if (nameDebounceRef.current !== null) {
         window.clearTimeout(nameDebounceRef.current);
+      }
+      if (intentTimerRef.current !== null) {
+        window.clearTimeout(intentTimerRef.current);
       }
       if (firestoreSessionRef.current) {
         firestoreSessionRef.current.destroy();
@@ -724,15 +744,17 @@ export default function App() {
     setRoomError(null);
     setInviteModalOpen(false);
     hydratedPlayingRoomRef.current = null;
-    lastProcessedSeqRef.current = 0;
+    lastProcessedEventSeqRef.current = 0;
+    lastAppliedCheckpointSeqRef.current = 0;
     pendingCheckpointSeqRef.current = null;
+    clearIntentPending();
     eventQueueRef.current = [];
     setUrlRoomParam(null);
     setPlayerConfigs((prev) =>
       prev.map((cfg) => ({ ...cfg, ownerClientId: undefined, isReady: false }))
     );
     resetLocalMatchUi();
-  }, [resetLocalMatchUi, sendWsPayload]);
+  }, [clearIntentPending, resetLocalMatchUi, sendWsPayload]);
 
   const handleBackToSetup = () => {
     sound.playClick();
@@ -2985,7 +3007,15 @@ export default function App() {
   const sendGameIntent = useCallback(
     (intent: Record<string, unknown>) => {
       const room = onlineRoomRef.current;
-      if (!room) return;
+      if (!room || intentInFlightRef.current) return;
+      intentInFlightRef.current = true;
+      if (intentTimerRef.current !== null) {
+        window.clearTimeout(intentTimerRef.current);
+      }
+      intentTimerRef.current = window.setTimeout(() => {
+        intentInFlightRef.current = false;
+        intentTimerRef.current = null;
+      }, 4000);
       sendWsPayload({
         type: 'GAME_INTENT',
         roomId: room.roomId,
@@ -3208,6 +3238,10 @@ export default function App() {
     if (pendingCheckpointSeqRef.current !== null && onlineRoom) {
       const seqToReport = pendingCheckpointSeqRef.current;
       pendingCheckpointSeqRef.current = null;
+      lastAppliedCheckpointSeqRef.current = Math.max(
+        lastAppliedCheckpointSeqRef.current,
+        seqToReport
+      );
       sendWsPayload({
         type: 'STATE_CHECKPOINT',
         roomId: onlineRoom.roomId,
@@ -3265,17 +3299,25 @@ export default function App() {
         );
       });
 
+      const incomingCheckpoint = room.checkpointSeq ?? room.seq;
+
       if (fromCreate && phase !== 'SETUP') {
         // Host just promoted an already-running match to online: keep live board state intact!
-        lastProcessedSeqRef.current = room.seq;
+        lastAppliedCheckpointSeqRef.current = incomingCheckpoint;
+        lastProcessedEventSeqRef.current = room.seq;
         hydratedPlayingRoomRef.current = room.roomId;
+        clearIntentPending();
         return;
       }
 
       if (room.phase === 'SETUP') {
+        lastProcessedEventSeqRef.current = room.seq;
+        lastAppliedCheckpointSeqRef.current = incomingCheckpoint;
+        pendingCheckpointSeqRef.current = null;
+        eventQueueRef.current = [];
+        clearIntentPending();
         if (phase !== 'SETUP') {
           hydratedPlayingRoomRef.current = null;
-          lastProcessedSeqRef.current = room.seq;
           resetLocalMatchUi();
         }
         return;
@@ -3284,10 +3326,25 @@ export default function App() {
       if (room.snapshot) {
         const snap = room.snapshot;
         const isFirstHydration = hydratedPlayingRoomRef.current !== room.roomId;
+        const isRestartFromGameOver = phase === 'GAME_OVER' && room.phase === 'PLAYING';
         const rosterChanged = snap.players.length !== players.length;
 
-        if (isFirstHydration || (!isAnimatingRef.current && room.seq > lastProcessedSeqRef.current)) {
-          lastProcessedSeqRef.current = room.seq;
+        if (
+          isFirstHydration ||
+          (!isAnimatingRef.current &&
+            eventQueueRef.current.length === 0 &&
+            incomingCheckpoint > lastAppliedCheckpointSeqRef.current)
+        ) {
+          lastAppliedCheckpointSeqRef.current = incomingCheckpoint;
+          if (isFirstHydration || isRestartFromGameOver) {
+            lastProcessedEventSeqRef.current = Math.max(
+              lastProcessedEventSeqRef.current,
+              incomingCheckpoint
+            );
+            pendingCheckpointSeqRef.current = null;
+            eventQueueRef.current = [];
+            clearIntentPending();
+          }
           hydratedPlayingRoomRef.current = room.roomId;
           consecutiveSixesRef.current = snap.consecutiveSixes;
           consecutiveDoublesRef.current = snap.consecutiveDoubles;
@@ -3317,7 +3374,7 @@ export default function App() {
             setPhase('PLAYING');
           }
 
-          if (isFirstHydration) {
+          if (isFirstHydration || isRestartFromGameOver) {
             setCameraPreset('overview');
             setCameraRecenterTick((t) => t + 1);
             sound.playGameStart();
@@ -3345,7 +3402,7 @@ export default function App() {
         }
       }
     },
-    [phase, players.length, resetLocalMatchUi]
+    [clearIntentPending, phase, players.length, resetLocalMatchUi]
   );
 
   applyRoomStateRef.current = applyIncomingRoomState;
@@ -3404,14 +3461,18 @@ export default function App() {
       setRoomError(null);
       setJoiningRoomId(code);
       hydratedPlayingRoomRef.current = null;
-      lastProcessedSeqRef.current = 0;
+      lastProcessedEventSeqRef.current = 0;
+      lastAppliedCheckpointSeqRef.current = 0;
+      pendingCheckpointSeqRef.current = null;
+      clearIntentPending();
+      eventQueueRef.current = [];
       sendWsPayload({
         type: 'JOIN_ROOM',
         roomId: code,
         clientId: localClientId,
       });
     },
-    [localClientId, sendWsPayload]
+    [clearIntentPending, localClientId, sendWsPayload]
   );
 
   const handleClaimOnlineSeat = useCallback(
@@ -3603,16 +3664,6 @@ export default function App() {
       !activePlayer.isBot &&
       (!onlineRoom || activePlayer.ownerClientId === localClientId)
   );
-  const localSeatedPlayer = useMemo(
-    () => (onlineRoom ? players.find((p) => p.ownerClientId === localClientId) : undefined),
-    [onlineRoom, players, localClientId]
-  );
-
-  useEffect(() => {
-    if (localSeatedPlayer?.id && phase === 'PLAYING') {
-      setCameraRecenterTick((t) => t + 1);
-    }
-  }, [localSeatedPlayer?.id, phase]);
 
   const needsSeatClaim = Boolean(
     onlineRoom &&
@@ -3978,7 +4029,6 @@ export default function App() {
               totalSquares={totalSquares}
               players={players}
               currentPlayerIndex={currentPlayerIndex}
-              perspectivePlayerId={localSeatedPlayer?.id}
               activeTraversal={activeTraversal}
               highlightedConnectionId={highlightedConnectionId}
               winnerId={winner?.id ?? null}
@@ -4360,6 +4410,22 @@ export default function App() {
                             : 'Roll'
                   }
                 />
+              </div>
+            )}
+            {/* Online error alert banner during gameplay if a move fails to sync */}
+            {onlineRoom && roomError && !needsSeatClaim && (
+              <div className="absolute top-14 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-24px)] max-w-sm">
+                <div className="rounded-xl bg-[#FDF1E8] border-2 border-[#D98245] px-3 py-2 shadow-lg flex items-center justify-between gap-2 text-xs font-bold text-[#7A3107]">
+                  <span className="truncate">{roomError}</span>
+                  <button
+                    type="button"
+                    onClick={() => setRoomError(null)}
+                    aria-label="Dismiss error"
+                    className="w-6 h-6 rounded-md flex items-center justify-center hover:bg-[#F7DFCC] shrink-0 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
             )}
           </div>

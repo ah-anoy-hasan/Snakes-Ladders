@@ -241,6 +241,7 @@ function docToRoomState(data: FirestoreRoomDoc): OnlineRoomState {
     roomId: data.roomId,
     hostClientId: data.hostUid,
     seq: Number(data.seq || 1),
+    checkpointSeq: Number(data.checkpointSeq || 1),
     phase,
     settings,
     playerConfigs,
@@ -299,12 +300,17 @@ export class FirestoreRoomSession {
         }
         const data = snap.data() as FirestoreRoomDoc;
         const roomState = docToRoomState(data);
+        const wasFirstSnap = firstSnap;
+        firstSnap = false;
 
-        if (firstSnap && emitFirstAsCreate) {
-          firstSnap = false;
+        if (wasFirstSnap && this.lastSeenEventSeq === 0) {
+          // On initial join/reload, ignore events already folded into checkpointSeq
+          this.lastSeenEventSeq = Number(data.checkpointSeq || 0);
+        }
+
+        if (wasFirstSnap && emitFirstAsCreate) {
           this.onMessage({ type: 'ROOM_CREATED', room: roomState });
         } else {
-          firstSnap = false;
           this.onMessage({ type: 'ROOM_STATE', room: roomState });
         }
 
@@ -323,6 +329,11 @@ export class FirestoreRoomSession {
         }
       },
       (error) => {
+        this.onMessage({
+          type: 'ROOM_ERROR',
+          code: 'SYNC_FAILED',
+          message: 'Lost connection to the game room. Please try again.',
+        });
         handleFirestoreError(error, OperationType.GET, path);
       }
     );
@@ -1059,34 +1070,44 @@ export class FirestoreRoomSession {
 
     if (type === 'GAME_INTENT') {
       try {
-        await runTransaction(db, async (tx) => {
+        const txResult = await runTransaction(db, async (tx) => {
           const snap = await tx.get(ref);
-          if (!snap.exists()) return;
+          if (!snap.exists()) {
+            return { ok: false as const, code: 'NOT_FOUND', message: 'Game room was not found.' };
+          }
           const r = snap.data() as FirestoreRoomDoc;
-          if (r.phase !== 'PLAYING' || !r.snapshot) return;
+          if (r.phase !== 'PLAYING' || !r.snapshot) {
+            return { ok: false as const, code: 'NOT_PLAYING', message: 'Match is not currently active.' };
+          }
 
           const activePlayer = r.snapshot.players[r.snapshot.currentPlayerIndex];
-          if (!activePlayer) return;
+          if (!activePlayer) {
+            return { ok: false as const, code: 'NO_PLAYER', message: 'No active player found.' };
+          }
 
           const intent = (msg.intent || {}) as Record<string, any>;
           const kind = String(intent.kind || '');
           const isAuctionAction = kind === 'AUCTION_BID' || kind === 'AUCTION_PASS';
 
           if (isAuctionAction) {
-            if (!r.snapshot.monopolyAuction) return;
+            if (!r.snapshot.monopolyAuction) return { ok: true as const };
             const turnBidder = r.snapshot.players.find(
               (p) => p.id === r.snapshot?.monopolyAuction?.turnBidderId
             );
-            if (!turnBidder) return;
+            if (!turnBidder) return { ok: true as const };
             const allowed = turnBidder.isBot
               ? clientId === r.hostUid
               : turnBidder.ownerClientId === clientId;
-            if (!allowed) return;
+            if (!allowed) {
+              return { ok: false as const, code: 'NOT_YOUR_TURN', message: 'Wait for your turn.' };
+            }
           } else {
             const allowed = activePlayer.isBot
               ? clientId === r.hostUid
               : activePlayer.ownerClientId === clientId;
-            if (!allowed) return;
+            if (!allowed) {
+              return { ok: false as const, code: 'NOT_YOUR_TURN', message: 'Wait for your turn.' };
+            }
           }
 
           let eventPayload: Record<string, any> | null = null;
@@ -1138,7 +1159,7 @@ export class FirestoreRoomSession {
             };
           }
 
-          if (!eventPayload) return;
+          if (!eventPayload) return { ok: true as const };
 
           const nextSeq = r.seq + 1;
           tx.update(ref, {
@@ -1150,9 +1171,23 @@ export class FirestoreRoomSession {
             },
             updatedAt: serverTimestamp(),
           });
+          return { ok: true as const };
         });
+
+        if (!txResult.ok) {
+          this.onMessage({
+            type: 'ROOM_ERROR',
+            code: txResult.code,
+            message: txResult.message,
+          });
+        }
       } catch (error) {
-        handleFirestoreError(error, OperationType.UPDATE, path);
+        this.onMessage({
+          type: 'ROOM_ERROR',
+          code: 'INTENT_FAILED',
+          message: 'Could not sync your move. Please try again.',
+        });
+        console.error(`Firestore GAME_INTENT error on ${path}:`, error);
       }
       return;
     }

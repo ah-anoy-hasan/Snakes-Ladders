@@ -60,7 +60,6 @@ interface Board3DSceneProps {
   monopolyNpcTask?: MonopolyNpcTask | null;
   monopolyPropEvents?: MonopolyPropEvent[];
   ludoSelectableTokens?: number[];
-  perspectivePlayerId?: string;
   onClickLudoToken?: (tokenIndex: number) => void;
   onUserCameraControl?: () => void;
 }
@@ -101,56 +100,10 @@ function getActiveBoardSpan(
   return getBoardSpan(totalSquares);
 }
 
-function getPerspectiveAzimuth(
-  gameMode: GameMode,
-  players: Player[],
-  perspectivePlayerId?: string
-): number {
-  if (!perspectivePlayerId || players.length === 0) return 0;
-  const idx = players.findIndex((p) => p.id === perspectivePlayerId);
-  if (idx === -1) return 0;
-  const player = players[idx];
-
-  if (gameMode === 'ludo') {
-    if (player.ludoColor === 'green') return -Math.PI / 2;
-    if (player.ludoColor === 'yellow') return Math.PI;
-    if (player.ludoColor === 'blue') return Math.PI / 2;
-    return 0;
-  }
-
-  if (gameMode === 'monopoly') {
-    if (players.length <= 2) {
-      return idx === 0 ? 0 : Math.PI;
-    }
-    if (players.length <= 4) {
-      const sideAngles = [0, -Math.PI / 2, Math.PI, Math.PI / 2];
-      return sideAngles[idx % 4];
-    }
-    return (idx / players.length) * Math.PI * 2;
-  }
-
-  const count = Math.max(2, players.length);
-  const spread = 0.72;
-  const t = count <= 1 ? 0.5 : idx / (count - 1);
-  return (t - 0.5) * spread;
-}
-
-function rotatePosAroundY(
-  pos: [number, number, number],
-  azimuth: number
-): [number, number, number] {
-  if (Math.abs(azimuth) < 1e-4) return pos;
-  const cos = Math.cos(azimuth);
-  const sin = Math.sin(azimuth);
-  const [x, y, z] = pos;
-  return [x * cos + z * sin, y, -x * sin + z * cos];
-}
-
 function getPresetViews(
   gameMode: GameMode,
   totalSquares: number,
-  aspect: number = 1.4,
-  azimuth: number = 0
+  aspect: number = 1.4
 ): Record<
   Exclude<CameraPreset, 'follow'>,
   { pos: [number, number, number]; target: [number, number, number] }
@@ -167,20 +120,18 @@ function getPresetViews(
   const safeAspect = Math.max(0.35, aspect);
   const halfW = (width + 0.9) * 0.5;
   const halfD = (depth + 0.9) * 0.5;
-  const rotHalfW = Math.abs(Math.cos(azimuth)) * halfW + Math.abs(Math.sin(azimuth)) * halfD;
-  const rotHalfD = Math.abs(Math.sin(azimuth)) * halfW + Math.abs(Math.cos(azimuth)) * halfD;
   const topMargin = aspect < 1 ? 1.07 : 1.15;
-  const topHeightForWidth = (rotHalfW * topMargin) / (tanHalfV * safeAspect);
-  const topHeightForDepth = (rotHalfD * topMargin) / tanHalfV;
+  const topHeightForWidth = (halfW * topMargin) / (tanHalfV * safeAspect);
+  const topHeightForDepth = (halfD * topMargin) / tanHalfV;
   const topHeight = Math.max(topHeightForWidth, topHeightForDepth);
 
   return {
     overview: {
-      pos: rotatePosAroundY([0, 12.6 * scale, 13.4 * scale], azimuth),
-      target: rotatePosAroundY([0, 0, 0.1 * spanFactor], azimuth),
+      pos: [0, 12.6 * scale, 13.4 * scale],
+      target: [0, 0, 0.1 * spanFactor],
     },
     top: {
-      pos: rotatePosAroundY([0, topHeight, topHeight * 0.045], azimuth),
+      pos: [0, topHeight, topHeight * 0.045],
       target: [0, 0, 0],
     },
   };
@@ -243,7 +194,6 @@ export const Board3DScene: React.FC<Board3DSceneProps> = ({
   monopolyNpcTask = null,
   monopolyPropEvents = [],
   ludoSelectableTokens = [],
-  perspectivePlayerId,
   onClickLudoToken,
   onUserCameraControl,
 }) => {
@@ -263,7 +213,6 @@ export const Board3DScene: React.FC<Board3DSceneProps> = ({
     monopolyNpcTask,
     monopolyPropEvents,
     ludoSelectableTokens,
-    perspectivePlayerId,
     onClickLudoToken,
     onUserCameraControl,
   });
@@ -280,7 +229,6 @@ export const Board3DScene: React.FC<Board3DSceneProps> = ({
     monopolyNpcTask,
     monopolyPropEvents,
     ludoSelectableTokens,
-    perspectivePlayerId,
     onClickLudoToken,
     onUserCameraControl,
   };
@@ -295,7 +243,6 @@ export const Board3DScene: React.FC<Board3DSceneProps> = ({
     totalSquares,
     gameMode,
     ludoSelectableSig,
-    perspectivePlayerId,
   ]);
 
   const actorsRef = useRef<Map<string, ActorAnimState>>(new Map());
@@ -570,12 +517,7 @@ export const Board3DScene: React.FC<Board3DSceneProps> = ({
 
     const initMode = propsRef.current.gameMode;
     const initTotalSquares = propsRef.current.totalSquares;
-    const initAzimuth = getPerspectiveAzimuth(
-      initMode,
-      propsRef.current.players,
-      propsRef.current.perspectivePlayerId
-    );
-    const initViews = getPresetViews(initMode, initTotalSquares, initAspect, initAzimuth);
+    const initViews = getPresetViews(initMode, initTotalSquares, initAspect);
     const camera = new THREE.PerspectiveCamera(42, initAspect, 0.1, 180);
     camera.position.set(...initViews.overview.pos);
 
@@ -1580,27 +1522,16 @@ export const Board3DScene: React.FC<Board3DSceneProps> = ({
         });
       }
 
-      // Camera Preset Damping (with per-player seat perspective)
+      // Camera Preset Damping (shared camera orientation across all players, following active turn)
       const currAspect = aspectRef.current;
       const followPullback =
         currAspect < 1.0 ? Math.min(1.45, 1.0 / Math.max(0.65, currAspect)) : 1;
       const selectableNow = propsRef.current.ludoSelectableTokens;
-      const perspectiveId = propsRef.current.perspectivePlayerId;
-      const perspectiveAzimuth = getPerspectiveAzimuth(
-        modeNow,
-        currPlayers,
-        perspectiveId
-      );
-      const followSubject =
-        (perspectiveId
-          ? currPlayers.find((p) => p.id === perspectiveId)
-          : undefined) ?? activePlayer;
+      const followSubject = activePlayer;
 
       if (presetNow === 'follow' && followSubject) {
         const subjectSelectable =
-          modeNow === 'ludo' &&
-          selectableNow.length >= 2 &&
-          activePlayer?.id === followSubject.id;
+          modeNow === 'ludo' && selectableNow.length >= 2;
 
         if (subjectSelectable) {
           // Frame ALL movable Ludo tokens simultaneously (e.g. rolled 6 with 2-4 choices)
@@ -1618,15 +1549,11 @@ export const Board3DScene: React.FC<Board3DSceneProps> = ({
           if (pts.length >= 2) {
             const cx = sumX / pts.length;
             const cz = sumZ / pts.length;
-            const cosAz = Math.cos(perspectiveAzimuth);
-            const sinAz = Math.sin(perspectiveAzimuth);
             let maxScreenW = 1.5;
             let maxScreenD = 1.5;
             for (const p of pts) {
-              const dx = p.x - cx;
-              const dz = p.z - cz;
-              const localW = Math.abs(dx * cosAz - dz * sinAz) + 1.5;
-              const localD = Math.abs(dx * sinAz + dz * cosAz) + 1.5;
+              const localW = Math.abs(p.x - cx) + 1.5;
+              const localD = Math.abs(p.z - cz) + 1.5;
               if (localW > maxScreenW) maxScreenW = localW;
               if (localD > maxScreenD) maxScreenD = localD;
             }
@@ -1643,11 +1570,7 @@ export const Board3DScene: React.FC<Board3DSceneProps> = ({
             controls.target.z = THREE.MathUtils.damp(controls.target.z, cz, 6, dt);
 
             if (cameraMoveActiveRef.current) {
-              const off = rotatePosAroundY(
-                [0, neededDist * 0.76, neededDist * 0.65],
-                perspectiveAzimuth
-              );
-              _v2.set(cx * 0.62 + off[0], off[1], cz * 0.62 + off[2]);
+              _v2.set(cx * 0.62, neededDist * 0.76, cz * 0.62 + neededDist * 0.65);
               camera.position.x = THREE.MathUtils.damp(camera.position.x, _v2.x, 5.5, dt);
               camera.position.y = THREE.MathUtils.damp(camera.position.y, _v2.y, 5.5, dt);
               camera.position.z = THREE.MathUtils.damp(camera.position.z, _v2.z, 5.5, dt);
@@ -1675,18 +1598,10 @@ export const Board3DScene: React.FC<Board3DSceneProps> = ({
             controls.target.y = THREE.MathUtils.damp(controls.target.y, 0.35, 6, dt);
             controls.target.z = THREE.MathUtils.damp(controls.target.z, _v1.z, 6, dt);
             if (cameraMoveActiveRef.current) {
-              const followOff = rotatePosAroundY(
-                [
-                  0,
-                  8.6 * (0.88 + 0.12 * spanFactor) * followPullback,
-                  8.0 * (0.88 + 0.12 * spanFactor) * followPullback,
-                ],
-                perspectiveAzimuth
-              );
               _v2.set(
-                _v1.x * 0.72 + followOff[0],
-                followOff[1],
-                _v1.z * 0.72 + followOff[2]
+                _v1.x * 0.72,
+                8.6 * (0.88 + 0.12 * spanFactor) * followPullback,
+                _v1.z * 0.72 + 8.0 * (0.88 + 0.12 * spanFactor) * followPullback
               );
               camera.position.x = THREE.MathUtils.damp(camera.position.x, _v2.x, 5.5, dt);
               camera.position.y = THREE.MathUtils.damp(camera.position.y, _v2.y, 5.5, dt);
@@ -1695,12 +1610,7 @@ export const Board3DScene: React.FC<Board3DSceneProps> = ({
           }
         }
       } else if (cameraMoveActiveRef.current && presetNow !== 'follow') {
-        const view = getPresetViews(
-          modeNow,
-          currTotalSquares,
-          currAspect,
-          perspectiveAzimuth
-        )[presetNow];
+        const view = getPresetViews(modeNow, currTotalSquares, currAspect)[presetNow];
         camera.position.x = THREE.MathUtils.damp(camera.position.x, view.pos[0], 6, dt);
         camera.position.y = THREE.MathUtils.damp(camera.position.y, view.pos[1], 6, dt);
         camera.position.z = THREE.MathUtils.damp(camera.position.z, view.pos[2], 6, dt);
