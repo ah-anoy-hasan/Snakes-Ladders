@@ -6,6 +6,7 @@ import {
   Lock,
   Share2,
   UserCheck,
+  UserX,
   Users,
   X,
 } from 'lucide-react';
@@ -340,6 +341,7 @@ interface OnlineInviteModalProps {
   isOpen: boolean;
   room: OnlineRoomState | null;
   localClientId: string;
+  onRemovePlayer?: (seatIndex: number) => void;
   onClose: () => void;
 }
 
@@ -347,6 +349,7 @@ export const OnlineInviteModal: React.FC<OnlineInviteModalProps> = ({
   isOpen,
   room,
   localClientId,
+  onRemovePlayer,
   onClose,
 }) => {
   const [copied, setCopied] = useState(false);
@@ -549,9 +552,17 @@ export const OnlineInviteModal: React.FC<OnlineInviteModalProps> = ({
             </span>
           </div>
           <div className="space-y-1.5 max-h-44 overflow-y-auto">
-            {roster.map((p) => {
+            {roster.map((p, idx) => {
               const isMe = p.ownerClientId === localClientId;
-              const isHost = p.ownerClientId === room.hostClientId;
+              const isSeatHost = p.ownerClientId === room.hostClientId;
+              const canHostRemove =
+                room.phase === 'SETUP' &&
+                localClientId === room.hostClientId &&
+                Boolean(onRemovePlayer) &&
+                idx > 0 &&
+                Boolean(p.ownerClientId) &&
+                !isSeatHost &&
+                !p.isReady;
               return (
                 <div
                   key={p.id}
@@ -568,44 +579,60 @@ export const OnlineInviteModal: React.FC<OnlineInviteModalProps> = ({
                         {p.isBot
                           ? 'Computer Bot'
                           : p.ownerClientId
-                            ? isHost
+                            ? isSeatHost
                               ? 'Host'
                               : 'Friend'
                             : 'Open seat'}
                       </div>
                     </div>
                   </div>
-                  <span
-                    className={`px-2 py-0.5 rounded-md text-[10px] font-bold shrink-0 ${
-                      room.phase === 'SETUP'
-                        ? p.isBot
-                          ? 'bg-[#EFECE3] text-[#4C524E]'
-                          : !p.ownerClientId
-                            ? 'bg-[#FAF8F3] text-[#7A7E78]'
-                            : p.isReady
-                              ? 'bg-[#E8F3EC] text-[#1F563D]'
-                              : 'bg-[#FDF1E8] text-[#9A420C]'
-                        : p.connected
-                          ? 'bg-[#E8F3EC] text-[#1F563D]'
-                          : p.isBot
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span
+                      className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                        room.phase === 'SETUP'
+                          ? p.isBot
                             ? 'bg-[#EFECE3] text-[#4C524E]'
-                            : 'bg-[#FAF8F3] text-[#7A7E78]'
-                    }`}
-                  >
-                    {room.phase === 'SETUP'
-                      ? p.isBot
-                        ? 'Bot'
-                        : !p.ownerClientId
-                          ? 'Open'
-                          : p.isReady
-                            ? 'Ready'
-                            : 'Not Ready'
-                      : p.connected
-                        ? 'Online'
-                        : p.isBot
+                            : !p.ownerClientId
+                              ? 'bg-[#FAF8F3] text-[#7A7E78]'
+                              : p.isReady
+                                ? 'bg-[#E8F3EC] text-[#1F563D]'
+                                : 'bg-[#FDF1E8] text-[#9A420C]'
+                          : p.connected
+                            ? 'bg-[#E8F3EC] text-[#1F563D]'
+                            : p.isBot
+                              ? 'bg-[#EFECE3] text-[#4C524E]'
+                              : 'bg-[#FAF8F3] text-[#7A7E78]'
+                      }`}
+                    >
+                      {room.phase === 'SETUP'
+                        ? p.isBot
                           ? 'Bot'
-                          : 'Waiting'}
-                  </span>
+                          : !p.ownerClientId
+                            ? 'Open'
+                            : p.isReady
+                              ? 'Ready'
+                              : 'Not Ready'
+                        : p.connected
+                          ? 'Online'
+                          : p.isBot
+                            ? 'Bot'
+                            : 'Waiting'}
+                    </span>
+                    {canHostRemove && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          sound.playClick();
+                          onRemovePlayer?.(idx);
+                        }}
+                        title={`Remove ${p.name}`}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#FDECEA] border border-[#E5A9A2] text-[10px] font-bold text-[#A52A1A] hover:bg-[#FADAD6] cursor-pointer"
+                      >
+                        <UserX className="w-3 h-3" />
+                        <span>Remove</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
               );
             })}

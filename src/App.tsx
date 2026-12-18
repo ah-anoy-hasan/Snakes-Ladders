@@ -203,9 +203,12 @@ export default function App() {
   const [joiningRoomId, setJoiningRoomId] = useState<string | null>(null);
   const [roomError, setRoomError] = useState<string | null>(null);
   const [inviteModalOpen, setInviteModalOpen] = useState<boolean>(false);
+  const [wasRemovedFromLobby, setWasRemovedFromLobby] = useState<boolean>(false);
 
   const firestoreSessionRef = useRef<FirestoreRoomSession | null>(null);
   const autoJoinedRoomRef = useRef<string | null>(null);
+  const wasSeatedInRoomRef = useRef<string | null>(null);
+  const pendingSetupSettingsRef = useRef<Partial<OnlineRoomSettings> | null>(null);
   const nameDebounceRef = useRef<number | null>(null);
   const editingNameSeatRef = useRef<number | null>(null);
   const onlineRoomRef = useRef<OnlineRoomState | null>(null);
@@ -455,7 +458,16 @@ export default function App() {
   const syncSetupSettingsOnline = useCallback(
     (patch: Partial<OnlineRoomSettings>) => {
       const room = onlineRoomRef.current;
-      if (!room || room.hostClientId !== localClientId) return;
+      if (!room) {
+        if (isOnlineMode) {
+          pendingSetupSettingsRef.current = {
+            ...(pendingSetupSettingsRef.current ?? {}),
+            ...patch,
+          };
+        }
+        return;
+      }
+      if (room.hostClientId !== localClientId) return;
       sendWsPayload({
         type: 'UPDATE_SETUP',
         roomId: room.roomId,
@@ -463,7 +475,7 @@ export default function App() {
         settings: patch,
       });
     },
-    [localClientId, sendWsPayload]
+    [isOnlineMode, localClientId, sendWsPayload]
   );
 
   const handleChangeGameMode = (mode: GameMode) => {
@@ -743,6 +755,9 @@ export default function App() {
     setJoiningRoomId(null);
     setRoomError(null);
     setInviteModalOpen(false);
+    setWasRemovedFromLobby(false);
+    wasSeatedInRoomRef.current = null;
+    pendingSetupSettingsRef.current = null;
     hydratedPlayingRoomRef.current = null;
     lastProcessedEventSeqRef.current = 0;
     lastAppliedCheckpointSeqRef.current = 0;
@@ -3282,13 +3297,35 @@ export default function App() {
       setRoomError(null);
       setUrlRoomParam(room.roomId);
 
-      setGameMode(room.settings.gameMode);
-      setTotalSquares(room.settings.totalSquares);
-      setPlayerCount(room.settings.playerCount);
-      setFinishRule(room.settings.finishRule);
-      setMonopolyStartingCash(room.settings.monopolyStartingCash);
-      setMonopolyFreeParkingPot(room.settings.monopolyFreeParkingPot);
-      setLudoTokensPerPlayer(room.settings.ludoTokensPerPlayer);
+      const pendingSettings = fromCreate ? pendingSetupSettingsRef.current : null;
+      if (pendingSettings) {
+        pendingSetupSettingsRef.current = null;
+        const mergedSettings = { ...room.settings, ...pendingSettings };
+        setGameMode(mergedSettings.gameMode);
+        setTotalSquares(mergedSettings.totalSquares);
+        setPlayerCount(mergedSettings.playerCount);
+        setFinishRule(mergedSettings.finishRule);
+        setMonopolyStartingCash(mergedSettings.monopolyStartingCash);
+        setMonopolyFreeParkingPot(mergedSettings.monopolyFreeParkingPot);
+        setLudoTokensPerPlayer(mergedSettings.ludoTokensPerPlayer);
+        if (room.hostClientId === localClientId) {
+          sendWsPayload({
+            type: 'UPDATE_SETUP',
+            roomId: room.roomId,
+            clientId: localClientId,
+            settings: mergedSettings,
+          });
+        }
+      } else {
+        setGameMode(room.settings.gameMode);
+        setTotalSquares(room.settings.totalSquares);
+        setPlayerCount(room.settings.playerCount);
+        setFinishRule(room.settings.finishRule);
+        setMonopolyStartingCash(room.settings.monopolyStartingCash);
+        setMonopolyFreeParkingPot(room.settings.monopolyFreeParkingPot);
+        setLudoTokensPerPlayer(room.settings.ludoTokensPerPlayer);
+      }
+
       setPlayerConfigs((prev) => {
         const editingIdx = editingNameSeatRef.current;
         if (editingIdx === null) return room.playerConfigs;
@@ -3311,6 +3348,24 @@ export default function App() {
       }
 
       if (room.phase === 'SETUP') {
+        const activeCount = Math.min(
+          room.playerConfigs.length,
+          room.settings.gameMode === 'ludo'
+            ? Math.min(4, room.settings.playerCount)
+            : room.settings.playerCount
+        );
+        const seatedNow = room.playerConfigs
+          .slice(0, activeCount)
+          .some((cfg) => cfg.ownerClientId === localClientId);
+        if (seatedNow) {
+          wasSeatedInRoomRef.current = room.roomId;
+          setWasRemovedFromLobby(false);
+        } else if (wasSeatedInRoomRef.current === room.roomId) {
+          setWasRemovedFromLobby(true);
+        } else {
+          setWasRemovedFromLobby(false);
+        }
+
         lastProcessedEventSeqRef.current = room.seq;
         lastAppliedCheckpointSeqRef.current = incomingCheckpoint;
         pendingCheckpointSeqRef.current = null;
@@ -3402,7 +3457,7 @@ export default function App() {
         }
       }
     },
-    [clearIntentPending, phase, players.length, resetLocalMatchUi]
+    [clearIntentPending, localClientId, phase, players.length, resetLocalMatchUi, sendWsPayload]
   );
 
   applyRoomStateRef.current = applyIncomingRoomState;
@@ -3489,6 +3544,48 @@ export default function App() {
     },
     [localClientId, sendWsPayload]
   );
+
+  const handleClaimLobbySeat = useCallback(
+    (seatIndex?: number) => {
+      const room = onlineRoomRef.current;
+      if (!room) return;
+      setRoomError(null);
+      sendWsPayload({
+        type: 'CLAIM_SEAT',
+        roomId: room.roomId,
+        clientId: localClientId,
+        seatIndex,
+      });
+    },
+    [localClientId, sendWsPayload]
+  );
+
+  const handleRemoveLobbyPlayer = useCallback(
+    (seatIndex: number) => {
+      const room = onlineRoomRef.current;
+      if (!room || room.hostClientId !== localClientId) return;
+      setRoomError(null);
+      sendWsPayload({
+        type: 'REMOVE_SEAT_PLAYER',
+        roomId: room.roomId,
+        clientId: localClientId,
+        seatIndex,
+      });
+    },
+    [localClientId, sendWsPayload]
+  );
+
+  const handleRemoveUnreadyAndStart = useCallback(() => {
+    const room = onlineRoomRef.current;
+    if (!room || room.hostClientId !== localClientId) return;
+    setRoomError(null);
+    hydratedPlayingRoomRef.current = null;
+    sendWsPayload({
+      type: 'REMOVE_UNREADY_AND_START',
+      roomId: room.roomId,
+      clientId: localClientId,
+    });
+  }, [localClientId, sendWsPayload]);
 
   const handleOpenOrPromoteInvite = useCallback(() => {
     sound.playClick();
@@ -4004,9 +4101,15 @@ export default function App() {
             isOnlineMode={isOnlineMode}
             onlineRoom={onlineRoom}
             localClientId={localClientId}
+            roomError={roomError}
+            wasRemovedFromLobby={wasRemovedFromLobby}
             onToggleOnlineMode={handleToggleOnlineMode}
             onJoinRoomCode={handleJoinRoomCode}
             onOpenInvite={() => setInviteModalOpen(true)}
+            onClaimLobbySeat={handleClaimLobbySeat}
+            onRemovePlayer={handleRemoveLobbyPlayer}
+            onRemoveUnreadyAndStart={handleRemoveUnreadyAndStart}
+            onLeaveOnlineRoom={leaveOnlineRoom}
             onChangeGameMode={handleChangeGameMode}
             onChangeTotalSquares={handleChangeTotalSquares}
             onChangePlayerCount={handleChangePlayerCount}
@@ -4542,6 +4645,7 @@ export default function App() {
         isOpen={inviteModalOpen}
         room={onlineRoom}
         localClientId={localClientId}
+        onRemovePlayer={handleRemoveLobbyPlayer}
         onClose={() => setInviteModalOpen(false)}
       />
     </div>

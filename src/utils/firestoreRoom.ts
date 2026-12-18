@@ -419,8 +419,51 @@ export class FirestoreRoomSession {
       await setDoc(this.roomDocRef(roomId), roomDoc);
       this.subscribeToRoom(roomId, true);
     } catch (error) {
+      this.onMessage({
+        type: 'ROOM_ERROR',
+        code: 'CREATE_FAILED',
+        message: 'Could not create online room. Please check your connection and try again.',
+      });
       handleFirestoreError(error, OperationType.CREATE, path);
     }
+  }
+
+  private cleanConnectedList(
+    rawConnected: unknown,
+    hostUid: string,
+    configs: PlayerConfig[],
+    snapshot: OnlineGameSnapshot | null,
+    extraClientId?: string
+  ): string[] {
+    const activeOwners = new Set<string>([hostUid]);
+    configs.forEach((c) => {
+      if (c?.ownerClientId) activeOwners.add(c.ownerClientId);
+    });
+    if (snapshot?.players) {
+      snapshot.players.forEach((p) => {
+        if (p?.ownerClientId) activeOwners.add(p.ownerClientId);
+      });
+    }
+    if (extraClientId) activeOwners.add(extraClientId);
+
+    const list = Array.isArray(rawConnected) ? rawConnected.filter((u): u is string => typeof u === 'string' && u.length >= 4) : [];
+    const deduped: string[] = [hostUid];
+    list.forEach((uid) => {
+      if (uid !== hostUid && activeOwners.has(uid) && !deduped.includes(uid)) {
+        deduped.push(uid);
+      }
+    });
+    if (extraClientId && !deduped.includes(extraClientId)) {
+      deduped.push(extraClientId);
+    }
+    return deduped.slice(0, 6);
+  }
+
+  private normalizeConfigsArray(raw: PlayerConfig[] | undefined): PlayerConfig[] {
+    return DEFAULT_BASE_CONFIGS.map((base, idx) => {
+      const existing = raw?.[idx];
+      return existing ? { ...base, ...existing } : { ...base, isReady: false };
+    });
   }
 
   public async joinRemoteRoom(roomId: string): Promise<void> {
@@ -441,7 +484,13 @@ export class FirestoreRoomSession {
           };
         }
         const r = snap.data() as FirestoreRoomDoc;
-        const connected = Array.isArray(r.connectedUids) ? [...r.connectedUids] : [];
+        const configs = this.normalizeConfigsArray(r.playerConfigs);
+        const connected = this.cleanConnectedList(
+          r.connectedUids,
+          r.hostUid,
+          configs,
+          r.snapshot
+        );
         if (!connected.includes(clientId)) {
           if (connected.length >= 6) {
             return {
@@ -459,16 +508,27 @@ export class FirestoreRoomSession {
           const maxPlayers = getMaxPlayersForMode(r.settings.gameMode);
           const field = getCharacterFieldForMode(r.settings.gameMode);
           const pool = getPoolForMode(r.settings.gameMode);
-          const configs = (r.playerConfigs || []).map((c) => ({ ...c }));
-          let nextSettings = { ...r.settings };
+          let nextSettings = {
+            ...r.settings,
+            playerCount: Math.max(2, Math.min(maxPlayers, r.settings.playerCount)),
+          };
 
           const alreadySeatedIdx = configs.findIndex(
-            (c, i) => i < nextSettings.playerCount && c.ownerClientId === clientId
+            (c, i) => i < maxPlayers && c.ownerClientId === clientId
           );
 
           if (alreadySeatedIdx !== -1) {
+            if (alreadySeatedIdx >= nextSettings.playerCount) {
+              nextSettings = {
+                ...nextSettings,
+                playerCount: Math.min(maxPlayers, alreadySeatedIdx + 1),
+              };
+            }
             tx.update(ref, {
+              settings: stripUndefined(nextSettings),
+              playerConfigs: ensureUniqueCharacterConfigs(configs, nextSettings.gameMode),
               connectedUids: connected,
+              seq: r.seq + 1,
               updatedAt: serverTimestamp(),
             });
             return { ok: true as const };
@@ -542,6 +602,11 @@ export class FirestoreRoomSession {
 
       this.subscribeToRoom(cleanCode, false);
     } catch (error) {
+      this.onMessage({
+        type: 'ROOM_ERROR',
+        code: 'JOIN_FAILED',
+        message: 'Unable to join room right now. Please try again.',
+      });
       handleFirestoreError(error, OperationType.UPDATE, path);
     }
   }
@@ -596,7 +661,9 @@ export class FirestoreRoomSession {
 
     if (type === 'CLAIM_SEAT') {
       const rawName = String(msg.name || '').trim().slice(0, 18);
-      const characterId = String(msg.characterId || '').trim() as CharacterId;
+      const requestedCharacterId = String(msg.characterId || '').trim() as CharacterId;
+      const requestedSeatIdx =
+        typeof msg.seatIndex === 'number' ? msg.seatIndex : undefined;
 
       try {
         const outcome = await runTransaction(db, async (tx) => {
@@ -606,21 +673,26 @@ export class FirestoreRoomSession {
           }
           const r = snap.data() as FirestoreRoomDoc;
           const pool = getPoolForMode(r.settings.gameMode);
-          if (!pool.includes(characterId)) {
-            return { ok: false as const, code: 'INVALID_CHAR', message: 'Please choose a valid character.' };
-          }
           if (r.phase === 'GAME_OVER') {
             return { ok: false as const, code: 'GAME_OVER', message: 'This match has already finished.' };
           }
 
           const field = getCharacterFieldForMode(r.settings.gameMode);
           const maxPlayers = getMaxPlayersForMode(r.settings.gameMode);
-          const connected = Array.isArray(r.connectedUids) ? [...r.connectedUids] : [];
-          if (!connected.includes(clientId) && connected.length < 6) {
-            connected.push(clientId);
-          }
+          const configs = this.normalizeConfigsArray(r.playerConfigs);
+          const connected = this.cleanConnectedList(
+            r.connectedUids,
+            r.hostUid,
+            configs,
+            r.snapshot,
+            clientId
+          );
 
-          const configs = [...(r.playerConfigs || [])];
+          const hasValidRequestedChar = pool.includes(requestedCharacterId);
+          if (r.phase === 'PLAYING' && !hasValidRequestedChar) {
+            return { ok: false as const, code: 'INVALID_CHAR', message: 'Please choose a valid character.' };
+          }
+          const characterId = hasValidRequestedChar ? requestedCharacterId : pool[0];
 
           if (r.phase === 'PLAYING' && r.snapshot) {
             const nextSnap: OnlineGameSnapshot = {
@@ -819,16 +891,17 @@ export class FirestoreRoomSession {
           }
 
           // SETUP lobby claim
+          const effectiveCount = Math.max(2, Math.min(maxPlayers, r.settings.playerCount));
           const existingIdx = configs.findIndex(
-            (c, i) => i < r.settings.playerCount && c.ownerClientId === clientId
+            (c, i) => i < maxPlayers && c.ownerClientId === clientId
           );
           const takenInLobby = new Set<string>();
-          configs.slice(0, r.settings.playerCount).forEach((c, idx) => {
+          configs.slice(0, effectiveCount).forEach((c, idx) => {
             if (idx !== existingIdx && (c.ownerClientId || c.isBot)) {
               takenInLobby.add(c[field]);
             }
           });
-          if (takenInLobby.has(characterId)) {
+          if (hasValidRequestedChar && takenInLobby.has(requestedCharacterId)) {
             return {
               ok: false as const,
               code: 'CHAR_TAKEN',
@@ -838,15 +911,23 @@ export class FirestoreRoomSession {
 
           if (existingIdx !== -1) {
             const cur = configs[existingIdx];
+            const pickedChar = hasValidRequestedChar
+              ? requestedCharacterId
+              : cur[field];
+            let nextSettings = { ...r.settings };
+            if (existingIdx >= nextSettings.playerCount) {
+              nextSettings = { ...nextSettings, playerCount: Math.min(maxPlayers, existingIdx + 1) };
+            }
             configs[existingIdx] = stripUndefined({
               ...cur,
               name: rawName || cur.name,
-              [field]: characterId,
+              [field]: pickedChar,
               isBot: false,
               ownerClientId: clientId,
             });
             tx.update(ref, {
-              playerConfigs: ensureUniqueCharacterConfigs(configs, r.settings.gameMode),
+              settings: stripUndefined(nextSettings),
+              playerConfigs: ensureUniqueCharacterConfigs(configs, nextSettings.gameMode),
               connectedUids: connected,
               seq: r.seq + 1,
               updatedAt: serverTimestamp(),
@@ -854,13 +935,26 @@ export class FirestoreRoomSession {
             return { ok: true as const };
           }
 
-          let targetSeatIdx = configs.findIndex(
-            (c, i) => i < r.settings.playerCount && !c.ownerClientId && !c.isBot
-          );
-          let nextSettings = { ...r.settings };
-          if (targetSeatIdx === -1 && r.settings.playerCount < maxPlayers) {
-            targetSeatIdx = r.settings.playerCount;
-            nextSettings = { ...r.settings, playerCount: r.settings.playerCount + 1 };
+          let targetSeatIdx = -1;
+          let nextSettings = { ...r.settings, playerCount: effectiveCount };
+          if (
+            typeof requestedSeatIdx === 'number' &&
+            requestedSeatIdx >= 0 &&
+            requestedSeatIdx < effectiveCount &&
+            configs[requestedSeatIdx] &&
+            !configs[requestedSeatIdx].ownerClientId &&
+            !configs[requestedSeatIdx].isBot
+          ) {
+            targetSeatIdx = requestedSeatIdx;
+          }
+          if (targetSeatIdx === -1) {
+            targetSeatIdx = configs.findIndex(
+              (c, i) => i < effectiveCount && !c.ownerClientId && !c.isBot
+            );
+          }
+          if (targetSeatIdx === -1 && effectiveCount < maxPlayers) {
+            targetSeatIdx = effectiveCount;
+            nextSettings = { ...nextSettings, playerCount: effectiveCount + 1 };
           }
           if (targetSeatIdx === -1) {
             targetSeatIdx = configs.findIndex(
@@ -871,15 +965,22 @@ export class FirestoreRoomSession {
             return {
               ok: false as const,
               code: 'ROOM_FULL',
-              message: 'This lobby is already full.',
+              message: 'All seats are currently taken. Ask the host to remove an unready player or add a seat.',
             };
           }
 
           const seat = configs[targetSeatIdx];
+          const preferredChar = hasValidRequestedChar
+            ? requestedCharacterId
+            : seat[field];
+          const pickedChar = !takenInLobby.has(preferredChar)
+            ? preferredChar
+            : pool.find((id) => !takenInLobby.has(id)) ?? preferredChar;
+
           configs[targetSeatIdx] = stripUndefined({
             ...seat,
             name: rawName || `Player ${targetSeatIdx + 1}`,
-            [field]: characterId,
+            [field]: pickedChar,
             isBot: false,
             ownerClientId: clientId,
             isReady: false,
@@ -902,6 +1003,145 @@ export class FirestoreRoomSession {
           });
         }
       } catch (error) {
+        this.onMessage({
+          type: 'ROOM_ERROR',
+          code: 'CLAIM_FAILED',
+          message: 'Could not claim seat. Please try again.',
+        });
+        handleFirestoreError(error, OperationType.UPDATE, path);
+      }
+      return;
+    }
+
+    if (type === 'REMOVE_SEAT_PLAYER') {
+      const seatIndex = Number(msg.seatIndex);
+      if (Number.isNaN(seatIndex) || seatIndex <= 0) return;
+
+      try {
+        await runTransaction(db, async (tx) => {
+          const snap = await tx.get(ref);
+          if (!snap.exists()) return;
+          const r = snap.data() as FirestoreRoomDoc;
+          if (r.phase !== 'SETUP' || clientId !== r.hostUid) return;
+
+          const configs = this.normalizeConfigsArray(r.playerConfigs);
+          const target = configs[seatIndex];
+          if (!target || !target.ownerClientId || target.ownerClientId === r.hostUid) {
+            return;
+          }
+          // Host can remove anyone who is not ready yet
+          if (target.isReady) return;
+
+          configs[seatIndex] = stripUndefined({
+            ...target,
+            name: `Player ${seatIndex + 1}`,
+            isBot: false,
+            ownerClientId: undefined,
+            isReady: false,
+          });
+
+          const nextConnected = this.cleanConnectedList(
+            r.connectedUids,
+            r.hostUid,
+            configs,
+            null
+          );
+
+          tx.update(ref, {
+            playerConfigs: ensureUniqueCharacterConfigs(configs, r.settings.gameMode),
+            connectedUids: nextConnected,
+            seq: r.seq + 1,
+            updatedAt: serverTimestamp(),
+          });
+        });
+      } catch (error) {
+        this.onMessage({
+          type: 'ROOM_ERROR',
+          code: 'REMOVE_FAILED',
+          message: 'Could not remove that player. Please try again.',
+        });
+        handleFirestoreError(error, OperationType.UPDATE, path);
+      }
+      return;
+    }
+
+    if (type === 'REMOVE_UNREADY_AND_START') {
+      try {
+        const outcome = await runTransaction(db, async (tx) => {
+          const snap = await tx.get(ref);
+          if (!snap.exists()) return { ok: true as const };
+          const r = snap.data() as FirestoreRoomDoc;
+          if (r.phase !== 'SETUP' || clientId !== r.hostUid) {
+            return { ok: true as const };
+          }
+
+          const maxP = getMaxPlayersForMode(r.settings.gameMode);
+          const limit = Math.max(2, Math.min(maxP, r.settings.playerCount));
+          const configs = this.normalizeConfigsArray(r.playerConfigs).map((cfg, idx) => {
+            if (idx > 0 && cfg.ownerClientId && cfg.ownerClientId !== r.hostUid && !cfg.isReady) {
+              return stripUndefined({
+                ...cfg,
+                name: `Player ${idx + 1}`,
+                isBot: false,
+                ownerClientId: undefined,
+                isReady: false,
+              });
+            }
+            if (cfg.ownerClientId === r.hostUid) {
+              return stripUndefined({ ...cfg, isReady: true });
+            }
+            return cfg;
+          });
+
+          const activeSlots = configs.slice(0, limit);
+          const occupied = activeSlots.filter((c) => Boolean(c.ownerClientId || c.isBot));
+          const joinedHumans = activeSlots.filter((c) => Boolean(c.ownerClientId));
+          const canStart =
+            occupied.length >= 2 && joinedHumans.every((c) => Boolean(c.isReady));
+
+          if (!canStart) {
+            return {
+              ok: false as const,
+              code: 'NEED_PLAYERS',
+              message: 'At least 2 ready players (or a Bot) are needed to start without them.',
+            };
+          }
+
+          const uniqueConfigs = ensureUniqueCharacterConfigs(configs, r.settings.gameMode);
+          const initialSnapshot = buildOnlineInitialSnapshot(r.settings, uniqueConfigs);
+          const nextConnected = this.cleanConnectedList(
+            r.connectedUids,
+            r.hostUid,
+            uniqueConfigs,
+            initialSnapshot
+          );
+
+          tx.update(ref, {
+            phase: 'PLAYING',
+            playerConfigs: uniqueConfigs,
+            connectedUids: nextConnected,
+            snapshot: initialSnapshot,
+            lastEvent: null,
+            seq: r.seq + 1,
+            checkpointSeq: r.seq + 1,
+            updatedAt: serverTimestamp(),
+          });
+          return { ok: true as const };
+        });
+
+        if (!outcome.ok) {
+          this.onMessage({
+            type: 'ROOM_ERROR',
+            code: outcome.code,
+            message: outcome.message,
+          });
+        }
+      } catch (error) {
+        this.onMessage({
+          type: 'ROOM_ERROR',
+          code: 'START_FAILED',
+          message: 'Could not start the match. Please try again.',
+        });
         handleFirestoreError(error, OperationType.UPDATE, path);
       }
       return;
@@ -921,12 +1161,31 @@ export class FirestoreRoomSession {
               ...nextSettings,
               ...(msg.settings as Partial<OnlineRoomSettings>),
             };
-            if (nextSettings.gameMode === 'ludo' && nextSettings.playerCount > 4) {
-              nextSettings.playerCount = 4;
+            const maxForMode = getMaxPlayersForMode(nextSettings.gameMode);
+            if (nextSettings.playerCount > maxForMode) {
+              nextSettings.playerCount = maxForMode;
+            }
+            if (nextSettings.playerCount < 2) {
+              nextSettings.playerCount = 2;
             }
           }
 
-          const configs = r.playerConfigs.map((c) => ({ ...c }));
+          let configs = this.normalizeConfigsArray(r.playerConfigs);
+          // If host reduced playerCount below occupied seats, clear seats outside active range
+          if (msg.settings && clientId === r.hostUid) {
+            configs = configs.map((c, i) =>
+              i >= nextSettings.playerCount && c.ownerClientId && c.ownerClientId !== r.hostUid
+                ? stripUndefined({
+                    ...c,
+                    name: `Player ${i + 1}`,
+                    isBot: false,
+                    ownerClientId: undefined,
+                    isReady: false,
+                  })
+                : c
+            );
+          }
+
           if (typeof msg.seatIndex === 'number') {
             const idx = msg.seatIndex;
             const cfg = configs[idx];
@@ -975,9 +1234,17 @@ export class FirestoreRoomSession {
             }
           }
 
+          const nextConnected = this.cleanConnectedList(
+            r.connectedUids,
+            r.hostUid,
+            configs,
+            null
+          );
+
           tx.update(ref, {
             settings: stripUndefined(nextSettings),
             playerConfigs: ensureUniqueCharacterConfigs(configs, nextSettings.gameMode),
+            connectedUids: nextConnected,
             seq: r.seq + 1,
             updatedAt: serverTimestamp(),
           });
@@ -992,6 +1259,11 @@ export class FirestoreRoomSession {
           });
         }
       } catch (error) {
+        this.onMessage({
+          type: 'ROOM_ERROR',
+          code: 'UPDATE_FAILED',
+          message: 'Could not save lobby update. Please try again.',
+        });
         handleFirestoreError(error, OperationType.UPDATE, path);
       }
       return;
@@ -1005,7 +1277,8 @@ export class FirestoreRoomSession {
           const r = snap.data() as FirestoreRoomDoc;
           if (clientId !== r.hostUid) return;
 
-          const activeSlots = r.playerConfigs.slice(
+          const configs = this.normalizeConfigsArray(r.playerConfigs);
+          const activeSlots = configs.slice(
             0,
             Math.max(2, Math.min(getMaxPlayersForMode(r.settings.gameMode), r.settings.playerCount))
           );
@@ -1016,7 +1289,7 @@ export class FirestoreRoomSession {
           if (!allReady) return;
 
           const uniqueConfigs = ensureUniqueCharacterConfigs(
-            r.playerConfigs,
+            configs,
             r.settings.gameMode
           );
           const initialSnapshot = buildOnlineInitialSnapshot(
@@ -1034,6 +1307,11 @@ export class FirestoreRoomSession {
           });
         });
       } catch (error) {
+        this.onMessage({
+          type: 'ROOM_ERROR',
+          code: 'START_FAILED',
+          message: 'Could not start the match. Please try again.',
+        });
         handleFirestoreError(error, OperationType.UPDATE, path);
       }
       return;
