@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getCharacterById } from '../data/characters';
 import {
   LUDO_BOARD_SPAN,
   LUDO_COLORS,
@@ -7,9 +8,10 @@ import {
   LUDO_STAR_GLOBAL_INDICES,
   LUDO_TILE_SIZE,
   LUDO_YARD_PADS,
+  getLudoGlobalOuterIndex,
   ludoGridToWorld,
 } from '../data/ludo';
-import { LudoColor } from '../types/game';
+import { LudoColor, Player } from '../types/game';
 
 function createLudoTrackTileTexture(
   bgColor: string,
@@ -77,14 +79,36 @@ function createLudoTrackTileTexture(
 
 export interface BuiltLudoBoard3D {
   root: THREE.Group;
+  updateOccupiedSquares: (
+    players: Player[],
+    activePlayerId?: string,
+    selectableTokens?: number[]
+  ) => void;
   dispose: () => void;
 }
 
-export function buildLudoBoard3D(maxAnisotropy: number): BuiltLudoBoard3D {
+export function buildLudoBoard3D(
+  maxAnisotropy: number,
+  slotAccentColors?: Partial<Record<LudoColor, string>>
+): BuiltLudoBoard3D {
   const root = new THREE.Group();
   const geometries: THREE.BufferGeometry[] = [];
   const materials: THREE.Material[] = [];
   const textures: THREE.Texture[] = [];
+
+  const getSlotColors = (color: LudoColor): { primary: string; light: string } => {
+    const customPrimary = slotAccentColors?.[color];
+    if (customPrimary) {
+      const tint = new THREE.Color(customPrimary)
+        .lerp(new THREE.Color('#FFFDF8'), 0.68)
+        .getStyle();
+      return { primary: customPrimary, light: tint };
+    }
+    return {
+      primary: LUDO_COLORS[color].primary,
+      light: LUDO_COLORS[color].light,
+    };
+  };
 
   const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
     geometries.push(g);
@@ -187,7 +211,7 @@ export function buildLudoBoard3D(maxAnisotropy: number): BuiltLudoBoard3D {
     let topMat = plainTopMat;
 
     if (startInfo) {
-      const cfg = LUDO_COLORS[startInfo.color];
+      const cfg = getSlotColors(startInfo.color);
       const tex = createLudoTrackTileTexture(
         cfg.primary,
         { arrowColor: '#FFFDF8', arrowDirDeg: startInfo.angle },
@@ -214,7 +238,7 @@ export function buildLudoBoard3D(maxAnisotropy: number): BuiltLudoBoard3D {
 
   // 4. 4 Colored Home Columns
   (Object.keys(LUDO_HOME_COLUMNS) as LudoColor[]).forEach((color) => {
-    const cfg = LUDO_COLORS[color];
+    const cfg = getSlotColors(color);
     const angleMap: Record<LudoColor, number> = {
       red: 0,
       green: 90,
@@ -249,7 +273,7 @@ export function buildLudoBoard3D(maxAnisotropy: number): BuiltLudoBoard3D {
   const yardSpan = LUDO_TILE_SIZE * 5.92;
   const yardOuterGeo = trackGeo(new THREE.BoxGeometry(yardSpan, 0.1, yardSpan));
   const yardInnerGeo = trackGeo(new THREE.BoxGeometry(yardSpan * 0.72, 0.04, yardSpan * 0.72));
-  const padGeo = trackGeo(new THREE.CylinderGeometry(0.28, 0.3, 0.03, 24));
+  const padGeo = trackGeo(new THREE.CylinderGeometry(0.35, 0.37, 0.035, 24));
   const yardCenters: Record<LudoColor, [number, number]> = {
     red: [11.5, 2.5],
     green: [2.5, 2.5],
@@ -262,7 +286,7 @@ export function buildLudoBoard3D(maxAnisotropy: number): BuiltLudoBoard3D {
   );
 
   (Object.keys(yardCenters) as LudoColor[]).forEach((color) => {
-    const cfg = LUDO_COLORS[color];
+    const cfg = getSlotColors(color);
     const [r, c] = yardCenters[color];
     const center = ludoGridToWorld(r, c);
 
@@ -323,10 +347,10 @@ export function buildLudoBoard3D(maxAnisotropy: number): BuiltLudoBoard3D {
   };
 
   // Remember after rotateX(+PI/2), shape Y maps to +Z!
-  makeWedge([-halfCenter, halfCenter], [halfCenter, halfCenter], LUDO_COLORS.red.primary); // Bottom (+Z)
-  makeWedge([-halfCenter, -halfCenter], [-halfCenter, halfCenter], LUDO_COLORS.green.primary); // Left (-X)
-  makeWedge([halfCenter, -halfCenter], [-halfCenter, -halfCenter], LUDO_COLORS.yellow.primary); // Top (-Z)
-  makeWedge([halfCenter, halfCenter], [halfCenter, -halfCenter], LUDO_COLORS.blue.primary); // Right (+X)
+  makeWedge([-halfCenter, halfCenter], [halfCenter, halfCenter], getSlotColors('red').primary); // Bottom (+Z)
+  makeWedge([-halfCenter, -halfCenter], [-halfCenter, halfCenter], getSlotColors('green').primary); // Left (-X)
+  makeWedge([halfCenter, -halfCenter], [-halfCenter, -halfCenter], getSlotColors('yellow').primary); // Top (-Z)
+  makeWedge([halfCenter, halfCenter], [halfCenter, -halfCenter], getSlotColors('blue').primary); // Right (+X)
 
   const hub = new THREE.Mesh(
     trackGeo(new THREE.CylinderGeometry(0.28, 0.32, 0.1, 24)),
@@ -336,11 +360,194 @@ export function buildLudoBoard3D(maxAnisotropy: number): BuiltLudoBoard3D {
   hub.castShadow = true;
   root.add(hub);
 
+  // 7. Character-Matching Square Highlight Pool for Occupied Track / Lane / Pad Squares (zero GC in tick)
+  const occupiedGroup = new THREE.Group();
+  root.add(occupiedGroup);
+
+  const sqSize = LUDO_TILE_SIZE * 0.92;
+  const sqFillGeo = trackGeo(new THREE.PlaneGeometry(sqSize, sqSize));
+  sqFillGeo.rotateX(-Math.PI / 2);
+
+  const outerH = sqSize / 2;
+  const innerH = sqSize * 0.38;
+  const bShape = new THREE.Shape();
+  bShape.moveTo(-outerH, -outerH);
+  bShape.lineTo(outerH, -outerH);
+  bShape.lineTo(outerH, outerH);
+  bShape.lineTo(-outerH, outerH);
+  bShape.closePath();
+  const bHole = new THREE.Path();
+  bHole.moveTo(-innerH, -innerH);
+  bHole.lineTo(-innerH, innerH);
+  bHole.lineTo(innerH, innerH);
+  bHole.lineTo(innerH, -innerH);
+  bHole.closePath();
+  bShape.holes.push(bHole);
+  const sqBorderGeo = trackGeo(new THREE.ShapeGeometry(bShape));
+  sqBorderGeo.rotateX(-Math.PI / 2);
+
+  const padRingGeo = trackGeo(new THREE.RingGeometry(0.32, 0.44, 24));
+  padRingGeo.rotateX(-Math.PI / 2);
+
+  const MAX_LUDO_HIGHLIGHTS = 16;
+  const highlightPool: Array<{
+    sqGroup: THREE.Group;
+    fillMat: THREE.MeshBasicMaterial;
+    borderMat: THREE.MeshBasicMaterial;
+    padRingMesh: THREE.Mesh;
+    padRingMat: THREE.MeshBasicMaterial;
+  }> = [];
+
+  for (let i = 0; i < MAX_LUDO_HIGHLIGHTS; i++) {
+    const fillMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: '#D95D76',
+        transparent: true,
+        opacity: 0.3,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      })
+    );
+    const borderMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: '#D95D76',
+        transparent: true,
+        opacity: 0.92,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      })
+    );
+    const padRingMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: '#D95D76',
+        transparent: true,
+        opacity: 0.95,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    const sqGroup = new THREE.Group();
+    const fillMesh = new THREE.Mesh(sqFillGeo, fillMat);
+    const borderMesh = new THREE.Mesh(sqBorderGeo, borderMat);
+    borderMesh.position.y = 0.001;
+    sqGroup.add(fillMesh, borderMesh);
+    sqGroup.visible = false;
+
+    const padRingMesh = new THREE.Mesh(padRingGeo, padRingMat);
+    padRingMesh.visible = false;
+
+    occupiedGroup.add(sqGroup, padRingMesh);
+    highlightPool.push({ sqGroup, fillMat, borderMat, padRingMesh, padRingMat });
+  }
+
+  let lastHighlightSig = '';
+  const updateOccupiedSquares = (
+    players: Player[],
+    activePlayerId?: string,
+    selectableTokens: number[] = []
+  ) => {
+    const selSig = selectableTokens.join(',');
+    const sig = `${activePlayerId ?? ''}|${selSig}|${players
+      .map((p) => `${p.id}:${p.characterId}:${p.ludoColor ?? ''}:${p.ludoTokens.join(',')}`)
+      .join('|')}`;
+    if (sig === lastHighlightSig) return;
+    lastHighlightSig = sig;
+
+    const cellMap = new Map<
+      string,
+      { x: number; y: number; z: number; isPad: boolean; color: string; emphasized: boolean }
+    >();
+
+    players.forEach((p) => {
+      const lColor = p.ludoColor ?? 'red';
+      const charDef = getCharacterById(p.characterId);
+      const isActivePlayer = p.id === activePlayerId;
+
+      p.ludoTokens.forEach((step, tIdx) => {
+        if (step === 56) return;
+        const isSelectable = isActivePlayer && selectableTokens.includes(tIdx);
+        const emphasized = isSelectable || isActivePlayer;
+
+        if (step < 0) {
+          if (!isSelectable) return;
+          const [pr, pc] = LUDO_YARD_PADS[lColor][tIdx % 4];
+          const pPos = ludoGridToWorld(pr, pc);
+          const key = `pad:${lColor}:${tIdx}`;
+          cellMap.set(key, {
+            x: pPos.x,
+            y: 0.096,
+            z: pPos.z,
+            isPad: true,
+            color: charDef.accentColor,
+            emphasized: true,
+          });
+          return;
+        }
+
+        let key = '';
+        let pos: THREE.Vector3;
+        if (step <= 50) {
+          const gIdx = getLudoGlobalOuterIndex(lColor, step)!;
+          const [r, c] = LUDO_OUTER_TRACK[gIdx];
+          pos = ludoGridToWorld(r, c);
+          key = `outer:${gIdx}`;
+        } else {
+          const laneIdx = step - 51;
+          const [r, c] = LUDO_HOME_COLUMNS[lColor][laneIdx];
+          pos = ludoGridToWorld(r, c);
+          key = `lane:${lColor}:${laneIdx}`;
+        }
+
+        const prev = cellMap.get(key);
+        if (!prev || emphasized) {
+          cellMap.set(key, {
+            x: pos.x,
+            y: emphasized ? 0.046 : 0.044,
+            z: pos.z,
+            isPad: false,
+            color: charDef.accentColor,
+            emphasized,
+          });
+        }
+      });
+    });
+
+    let sqSlot = 0;
+    let padSlot = 0;
+    highlightPool.forEach((slot) => {
+      slot.sqGroup.visible = false;
+      slot.padRingMesh.visible = false;
+    });
+
+    cellMap.forEach((entry) => {
+      if (entry.isPad) {
+        if (padSlot >= MAX_LUDO_HIGHLIGHTS) return;
+        const slot = highlightPool[padSlot++];
+        slot.padRingMesh.position.set(entry.x, entry.y, entry.z);
+        slot.padRingMat.color.set(entry.color);
+        slot.padRingMesh.visible = true;
+      } else {
+        if (sqSlot >= MAX_LUDO_HIGHLIGHTS) return;
+        const slot = highlightPool[sqSlot++];
+        slot.sqGroup.position.set(entry.x, entry.y, entry.z);
+        slot.fillMat.color.set(entry.color);
+        slot.fillMat.opacity = entry.emphasized ? 0.36 : 0.24;
+        slot.borderMat.color.set(entry.color);
+        slot.borderMat.opacity = entry.emphasized ? 0.96 : 0.82;
+        slot.sqGroup.visible = true;
+      }
+    });
+  };
+
   const dispose = () => {
     geometries.forEach((g) => g.dispose());
     materials.forEach((m) => m.dispose());
     textures.forEach((t) => t.dispose());
   };
 
-  return { root, dispose };
+  return { root, updateOccupiedSquares, dispose };
 }

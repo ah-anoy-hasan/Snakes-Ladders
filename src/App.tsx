@@ -4048,6 +4048,20 @@ export default function App() {
                   dispatchLudoTokenPick(tIdx);
                 }
               }}
+              onTapPlayerOrSquare={() => {
+                if (
+                  canControlActivePlayer &&
+                  !isAnimatingTurn &&
+                  !isRolling &&
+                  !winner &&
+                  !monopolyPendingBuy &&
+                  !monopolyAuction &&
+                  !monopolyTradeOpen &&
+                  ludoPendingRoll === null
+                ) {
+                  executeRoll();
+                }
+              }}
             />
 
             {/* Top-Left Cluster: Home/Sound/Rules/Invite + Player Card (+ Transaction line below) + Monopoly Suggestions beside it */}
@@ -4118,10 +4132,7 @@ export default function App() {
                 >
                   <div
                     style={{
-                      borderColor:
-                        gameMode === 'ludo' && activePlayer.ludoColor
-                          ? LUDO_COLORS[activePlayer.ludoColor].primary
-                          : activeChar.accentColor,
+                      borderColor: activeChar.accentColor,
                     }}
                     className="flex items-center gap-1.5 sm:gap-2.5 rounded-xl sm:rounded-2xl bg-[#FFFDF9] border-2 px-2 py-1 sm:px-3 sm:py-1.5 shadow-md"
                   >
@@ -4142,10 +4153,7 @@ export default function App() {
                         <span
                           className="font-bold"
                           style={{
-                            color:
-                              gameMode === 'ludo' && activePlayer.ludoColor
-                                ? LUDO_COLORS[activePlayer.ludoColor].dark
-                                : activeChar.textColor,
+                            color: activeChar.textColor,
                           }}
                         >
                           {winner
@@ -4158,9 +4166,7 @@ export default function App() {
                                   ? 'Bot Turn'
                                   : onlineRoom && activePlayer.ownerClientId === localClientId
                                     ? 'Your Turn'
-                                    : gameMode === 'ludo' && activePlayer.ludoColor
-                                      ? `${LUDO_COLORS[activePlayer.ludoColor].label} Turn`
-                                      : 'Current Turn'}
+                                    : 'Current Turn'}
                         </span>
                         <span aria-hidden="true">·</span>
                         {gameMode === 'monopoly' ? (
@@ -4376,7 +4382,7 @@ export default function App() {
             )}
 
             {/* Static Screen-Pinned 3D Board Dice at Bottom-Right Corner (All Games) */}
-            {activePlayer && (
+            {activePlayer && (!onlineRoom || canControlActivePlayer) && (
               <div className="absolute bottom-2 right-2 sm:bottom-3 sm:right-3 z-40">
                 <Dice3D
                   floating
@@ -4392,11 +4398,7 @@ export default function App() {
                     monopolyTradeOpen ||
                     ludoPendingRoll !== null
                   }
-                  accentColor={
-                    gameMode === 'ludo' && activePlayer.ludoColor
-                      ? LUDO_COLORS[activePlayer.ludoColor].primary
-                      : activeChar.accentColor
-                  }
+                  accentColor={activeChar.accentColor}
                   onRoll={executeRoll}
                   buttonLabel={
                     activePlayer.isBot

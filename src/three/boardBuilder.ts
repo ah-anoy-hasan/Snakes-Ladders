@@ -18,7 +18,8 @@ import {
   getTileScale,
   getTileSize,
 } from '../data/board';
-import { BoardConnection, GameMode } from '../types/game';
+import { getCharacterById } from '../data/characters';
+import { BoardConnection, GameMode, Player } from '../types/game';
 
 const TILE_COLORS = ['#F6ECD6', '#C6E3CC', '#F7D8B6', '#C6DDF0'];
 const WORLD_UP = new THREE.Vector3(0, 1, 0);
@@ -467,6 +468,7 @@ function build3DSlide(
 export interface BuiltBoard3D {
   root: THREE.Group;
   setHighlightedConnection: (connId: string | null) => void;
+  updateOccupiedSquares: (players: Player[], activePlayerId?: string) => void;
   dispose: () => void;
 }
 
@@ -666,6 +668,109 @@ export function buildBoard3D(
     });
   };
 
+  // 5. Character-Matching Square Highlight Pool (zero GC in tick)
+  const occupiedGroup = new THREE.Group();
+  root.add(occupiedGroup);
+
+  const sqFillSize = tileSize * 0.935;
+  const sqFillGeo = new THREE.PlaneGeometry(sqFillSize, sqFillSize);
+  sqFillGeo.rotateX(-Math.PI / 2);
+
+  const outerHalf = sqFillSize / 2;
+  const innerHalf = sqFillSize * 0.39;
+  const borderShape = new THREE.Shape();
+  borderShape.moveTo(-outerHalf, -outerHalf);
+  borderShape.lineTo(outerHalf, -outerHalf);
+  borderShape.lineTo(outerHalf, outerHalf);
+  borderShape.lineTo(-outerHalf, outerHalf);
+  borderShape.closePath();
+  const holePath = new THREE.Path();
+  holePath.moveTo(-innerHalf, -innerHalf);
+  holePath.lineTo(-innerHalf, innerHalf);
+  holePath.lineTo(innerHalf, innerHalf);
+  holePath.lineTo(innerHalf, -innerHalf);
+  holePath.closePath();
+  borderShape.holes.push(holePath);
+  const sqBorderGeo = new THREE.ShapeGeometry(borderShape);
+  sqBorderGeo.rotateX(-Math.PI / 2);
+  geometries.push(sqFillGeo, sqBorderGeo);
+
+  const MAX_HIGHLIGHT_SLOTS = 6;
+  const occupiedSlots: Array<{
+    group: THREE.Group;
+    fillMat: THREE.MeshBasicMaterial;
+    borderMat: THREE.MeshBasicMaterial;
+  }> = [];
+
+  for (let i = 0; i < MAX_HIGHLIGHT_SLOTS; i++) {
+    const fillMat = new THREE.MeshBasicMaterial({
+      color: '#D95D76',
+      transparent: true,
+      opacity: 0.28,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+    const borderMat = new THREE.MeshBasicMaterial({
+      color: '#D95D76',
+      transparent: true,
+      opacity: 0.94,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    materials.push(fillMat, borderMat);
+
+    const g = new THREE.Group();
+    const fillMesh = new THREE.Mesh(sqFillGeo, fillMat);
+    const borderMesh = new THREE.Mesh(sqBorderGeo, borderMat);
+    borderMesh.position.y = 0.001;
+    g.add(fillMesh, borderMesh);
+    g.visible = false;
+    occupiedGroup.add(g);
+    occupiedSlots.push({ group: g, fillMat, borderMat });
+  }
+
+  let lastOccupiedSig = '';
+  const updateOccupiedSquares = (players: Player[], activePlayerId?: string) => {
+    const sig = `${activePlayerId ?? ''}|${players
+      .map((p) => `${p.id}:${p.position}:${p.characterId}:${p.bankrupt ? 1 : 0}`)
+      .join('|')}`;
+    if (sig === lastOccupiedSig) return;
+    lastOccupiedSig = sig;
+
+    // One winner per occupied square (active player takes priority on shared tiles)
+    const sqMap = new Map<number, { color: string; isActive: boolean }>();
+    players.forEach((p) => {
+      if (p.bankrupt) return;
+      const charDef = getCharacterById(p.characterId);
+      const isAct = p.id === activePlayerId;
+      const prev = sqMap.get(p.position);
+      if (!prev || isAct) {
+        sqMap.set(p.position, { color: charDef.accentColor, isActive: isAct });
+      }
+    });
+
+    let slotIdx = 0;
+    sqMap.forEach(({ color, isActive }, sq) => {
+      if (slotIdx >= MAX_HIGHLIGHT_SLOTS) return;
+      const slot = occupiedSlots[slotIdx++];
+      const pos = getSquareWorldPos(sq, safeTotal);
+      slot.group.position.set(pos.x, BOARD_SURFACE_Y + (isActive ? 0.005 : 0.003), pos.z);
+      slot.fillMat.color.set(color);
+      slot.fillMat.opacity = isActive ? 0.34 : 0.22;
+      slot.borderMat.color.set(color);
+      slot.borderMat.opacity = isActive ? 0.96 : 0.78;
+      slot.group.visible = true;
+    });
+
+    for (let i = slotIdx; i < MAX_HIGHLIGHT_SLOTS; i++) {
+      occupiedSlots[i].group.visible = false;
+    }
+  };
+
   const dispose = () => {
     geometries.forEach((g) => g.dispose());
     materials.forEach((m) => m.dispose());
@@ -675,6 +780,7 @@ export function buildBoard3D(
   return {
     root,
     setHighlightedConnection,
+    updateOccupiedSquares,
     dispose,
   };
 }

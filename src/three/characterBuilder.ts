@@ -142,6 +142,21 @@ export function buildCharacter3D(
   ringMesh.visible = false;
   root.add(ringMesh);
 
+  // Invisible generous touch/click raycast proxy around figurine + pedestal
+  const hitProxyGeo = trackGeo(new THREE.CylinderGeometry(0.42, 0.42, 1.06, 12));
+  const hitProxyMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      colorWrite: false,
+    })
+  );
+  const hitProxy = new THREE.Mesh(hitProxyGeo, hitProxyMat);
+  hitProxy.position.y = 0.52;
+  hitProxy.userData.isActorHitProxy = true;
+  root.add(hitProxy);
+
   // 2. Sculpted 3D Cute Character Figurine (seated on pedestal y=0.11)
   const addEyePair = (y: number, z: number, spacing: number, radius = 0.036) => {
     const eGeo = trackGeo(new THREE.SphereGeometry(radius, 12, 12));

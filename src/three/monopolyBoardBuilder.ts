@@ -362,6 +362,7 @@ export interface BuiltMonopolyBoard3D {
     ownership: Record<number, MonopolyOwnership>,
     players: Player[]
   ) => void;
+  updateOccupiedSquares: (players: Player[], activePlayerId?: string) => void;
   updateAnimations: (dt: number) => void;
   dispose: () => void;
 }
@@ -780,6 +781,136 @@ export function buildMonopolyBoard3D(maxAnisotropy: number): BuiltMonopolyBoard3
     }
   };
 
+  // 6. Character-Matching Highlight Overlay for Occupied Squares (zero GC in tick)
+  const occupiedGroup = new THREE.Group();
+  root.add(occupiedGroup);
+
+  const buildTileHighlightGeos = (w: number, d: number) => {
+    const fillGeo = trackGeo(new THREE.PlaneGeometry(w, d));
+    fillGeo.rotateX(-Math.PI / 2);
+
+    const hw = w / 2;
+    const hd = d / 2;
+    const inset = Math.min(w, d) * 0.095;
+    const ihw = hw - inset;
+    const ihd = hd - inset;
+
+    const shape = new THREE.Shape();
+    shape.moveTo(-hw, -hd);
+    shape.lineTo(hw, -hd);
+    shape.lineTo(hw, hd);
+    shape.lineTo(-hw, hd);
+    shape.closePath();
+
+    const hole = new THREE.Path();
+    hole.moveTo(-ihw, -ihd);
+    hole.lineTo(-ihw, ihd);
+    hole.lineTo(ihw, ihd);
+    hole.lineTo(ihw, -ihd);
+    hole.closePath();
+    shape.holes.push(hole);
+
+    const borderGeo = trackGeo(new THREE.ShapeGeometry(shape));
+    borderGeo.rotateX(-Math.PI / 2);
+    return { fillGeo, borderGeo };
+  };
+
+  const cornerHiGeos = buildTileHighlightGeos(
+    MONOPOLY_CORNER_SIZE * 0.94,
+    MONOPOLY_CORNER_SIZE * 0.94
+  );
+  const edgeHiGeos = buildTileHighlightGeos(
+    MONOPOLY_EDGE_WIDTH * 0.93,
+    MONOPOLY_CORNER_SIZE * 0.94
+  );
+
+  const MAX_OCCUPIED_SLOTS = 6;
+  const occupiedSlots: Array<{
+    group: THREE.Group;
+    fillMesh: THREE.Mesh;
+    borderMesh: THREE.Mesh;
+    fillMat: THREE.MeshBasicMaterial;
+    borderMat: THREE.MeshBasicMaterial;
+  }> = [];
+
+  for (let i = 0; i < MAX_OCCUPIED_SLOTS; i++) {
+    const fillMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: '#2E7D5B',
+        transparent: true,
+        opacity: 0.24,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      })
+    );
+    const borderMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: '#2E7D5B',
+        transparent: true,
+        opacity: 0.94,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      })
+    );
+    const group = new THREE.Group();
+    const fillMesh = new THREE.Mesh(edgeHiGeos.fillGeo, fillMat);
+    const borderMesh = new THREE.Mesh(edgeHiGeos.borderGeo, borderMat);
+    borderMesh.position.y = 0.001;
+    group.add(fillMesh, borderMesh);
+    group.visible = false;
+    occupiedGroup.add(group);
+    occupiedSlots.push({ group, fillMesh, borderMesh, fillMat, borderMat });
+  }
+
+  let lastOccupiedSig = '';
+  const updateOccupiedSquares = (players: Player[], activePlayerId?: string) => {
+    const sig = `${activePlayerId ?? ''}|${players
+      .map((p) => `${p.id}:${p.position}:${p.characterId}:${p.bankrupt ? 1 : 0}`)
+      .join('|')}`;
+    if (sig === lastOccupiedSig) return;
+    lastOccupiedSig = sig;
+
+    const sqMap = new Map<number, { color: string; isActive: boolean }>();
+    players.forEach((p) => {
+      if (p.bankrupt) return;
+      const charDef = getCharacterById(p.characterId);
+      const isAct = p.id === activePlayerId;
+      const prev = sqMap.get(p.position);
+      if (!prev || isAct) {
+        sqMap.set(p.position, { color: charDef.accentColor, isActive: isAct });
+      }
+    });
+
+    let slotIdx = 0;
+    sqMap.forEach(({ color, isActive }, spaceIdx) => {
+      if (slotIdx >= MAX_OCCUPIED_SLOTS) return;
+      const slot = occupiedSlots[slotIdx++];
+      const layout = getMonopolySpaceLayout(spaceIdx);
+      const targetGeos = layout.isCorner ? cornerHiGeos : edgeHiGeos;
+      slot.fillMesh.geometry = targetGeos.fillGeo;
+      slot.borderMesh.geometry = targetGeos.borderGeo;
+      slot.group.position.set(
+        layout.x,
+        0.044 + (isActive ? 0.002 : 0),
+        layout.z
+      );
+      slot.group.rotation.y = layout.rotY;
+      slot.fillMat.color.set(color);
+      slot.fillMat.opacity = isActive ? 0.3 : 0.2;
+      slot.borderMat.color.set(color);
+      slot.borderMat.opacity = isActive ? 0.96 : 0.8;
+      slot.group.visible = true;
+    });
+
+    for (let i = slotIdx; i < MAX_OCCUPIED_SLOTS; i++) {
+      occupiedSlots[i].group.visible = false;
+    }
+  };
+
   const dispose = () => {
     geometries.forEach((g) => g.dispose());
     materials.forEach((m) => m.dispose());
@@ -788,5 +919,5 @@ export function buildMonopolyBoard3D(maxAnisotropy: number): BuiltMonopolyBoard3
     dynMats.forEach((m) => m.dispose());
   };
 
-  return { root, updateOwnership, updateAnimations, dispose };
+  return { root, updateOwnership, updateOccupiedSquares, updateAnimations, dispose };
 }

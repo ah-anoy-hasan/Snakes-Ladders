@@ -10,15 +10,19 @@ import {
   getBoardSpan,
   getSquareWorldPos,
   getTileScale,
+  getTileSize,
   getWorldClusterOffset,
 } from '../data/board';
+import { getCharacterById } from '../data/characters';
 import {
   LUDO_BOARD_SPAN,
   LUDO_COLORS,
+  LUDO_TILE_SIZE,
   getLudoTokenWorldPos,
 } from '../data/ludo';
 import {
   MONOPOLY_BOARD_SPAN,
+  getMonopolySpaceLayout,
   getMonopolySpaceWorldPos,
 } from '../data/monopoly';
 import { buildBoard3D, BuiltBoard3D } from '../three/boardBuilder';
@@ -36,6 +40,7 @@ import {
 import {
   ActiveTraversal,
   GameMode,
+  LudoColor,
   MonopolyNpcRole,
   MonopolyNpcTask,
   MonopolyOwnership,
@@ -61,6 +66,7 @@ interface Board3DSceneProps {
   monopolyPropEvents?: MonopolyPropEvent[];
   ludoSelectableTokens?: number[];
   onClickLudoToken?: (tokenIndex: number) => void;
+  onTapPlayerOrSquare?: () => void;
   onUserCameraControl?: () => void;
 }
 
@@ -68,6 +74,8 @@ interface Board3DSceneProps {
 const _v1 = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
 const _v3 = new THREE.Vector3();
+const _boardPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -BOARD_SURFACE_Y);
+const _planeHit = new THREE.Vector3();
 
 interface ActivePropTransfer {
   event: MonopolyPropEvent;
@@ -161,21 +169,21 @@ function getPlayerBaseWorldPos(
 function getLudoClusterOffset(idxInCell: number, totalInCell: number): { dx: number; dz: number } {
   if (totalInCell <= 1) return { dx: 0, dz: 0 };
   if (totalInCell === 2) {
-    return idxInCell === 0 ? { dx: -0.14, dz: -0.06 } : { dx: 0.14, dz: 0.08 };
+    return idxInCell === 0 ? { dx: -0.19, dz: -0.08 } : { dx: 0.19, dz: 0.1 };
   }
   if (totalInCell === 3) {
     const pts = [
-      { dx: 0, dz: -0.15 },
-      { dx: -0.15, dz: 0.12 },
-      { dx: 0.15, dz: 0.12 },
+      { dx: 0, dz: -0.2 },
+      { dx: -0.2, dz: 0.16 },
+      { dx: 0.2, dz: 0.16 },
     ];
     return pts[idxInCell] || { dx: 0, dz: 0 };
   }
   const pts4 = [
-    { dx: -0.15, dz: -0.15 },
-    { dx: 0.15, dz: -0.15 },
-    { dx: -0.15, dz: 0.15 },
-    { dx: 0.15, dz: 0.15 },
+    { dx: -0.19, dz: -0.19 },
+    { dx: 0.19, dz: -0.19 },
+    { dx: -0.19, dz: 0.19 },
+    { dx: 0.19, dz: 0.19 },
   ];
   return pts4[idxInCell % 4];
 }
@@ -195,6 +203,7 @@ export const Board3DScene: React.FC<Board3DSceneProps> = ({
   monopolyPropEvents = [],
   ludoSelectableTokens = [],
   onClickLudoToken,
+  onTapPlayerOrSquare,
   onUserCameraControl,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -214,6 +223,7 @@ export const Board3DScene: React.FC<Board3DSceneProps> = ({
     monopolyPropEvents,
     ludoSelectableTokens,
     onClickLudoToken,
+    onTapPlayerOrSquare,
     onUserCameraControl,
   });
   propsRef.current = {
@@ -230,6 +240,7 @@ export const Board3DScene: React.FC<Board3DSceneProps> = ({
     monopolyPropEvents,
     ludoSelectableTokens,
     onClickLudoToken,
+    onTapPlayerOrSquare,
     onUserCameraControl,
   };
 
@@ -306,7 +317,14 @@ export const Board3DScene: React.FC<Board3DSceneProps> = ({
     seenPropIdsRef.current.clear();
   };
 
-  // Rebuild board & dice when gameMode or totalSquares changes
+  const ludoSlotColorsSig =
+    gameMode === 'ludo'
+      ? players
+          .map((p) => `${p.ludoColor ?? ''}:${p.characterId}`)
+          .join('|')
+      : '';
+
+  // Rebuild board & dice when gameMode, totalSquares, or Ludo character-color assignments change
   useEffect(() => {
     const scene = sceneRef.current;
     if (!scene) return;
@@ -338,7 +356,13 @@ export const Board3DScene: React.FC<Board3DSceneProps> = ({
         });
       });
     } else if (gameMode === 'ludo') {
-      const lBoard = buildLudoBoard3D(maxAnisotropyRef.current);
+      const slotAccentColors: Partial<Record<LudoColor, string>> = {};
+      propsRef.current.players.forEach((p) => {
+        if (p.ludoColor) {
+          slotAccentColors[p.ludoColor] = getCharacterById(p.characterId).accentColor;
+        }
+      });
+      const lBoard = buildLudoBoard3D(maxAnisotropyRef.current, slotAccentColors);
       ludoBoardRef.current = lBoard;
       scene.add(lBoard.root);
     } else {
@@ -361,7 +385,7 @@ export const Board3DScene: React.FC<Board3DSceneProps> = ({
       keyLightRef.current.shadow.camera.bottom = -d;
       keyLightRef.current.shadow.camera.updateProjectionMatrix();
     }
-  }, [gameMode, totalSquares, sceneVersion]);
+  }, [gameMode, totalSquares, ludoSlotColorsSig, sceneVersion]);
 
   // Sync player roster / Ludo token count / board size changes
   const rosterSignature = players
@@ -385,13 +409,13 @@ export const Board3DScene: React.FC<Board3DSceneProps> = ({
     if (gameMode === 'ludo') {
       players.forEach((p) => {
         const lColor = p.ludoColor ?? 'red';
-        const colorHex = LUDO_COLORS[lColor].primary;
+        const charColorHex = getCharacterById(p.characterId).accentColor;
         p.ludoTokens.forEach((step, tokenIdx) => {
           const model = buildCharacter3D(p.characterId, `${p.name} #${tokenIdx + 1}`, {
             showNameTag: false,
-            pedestalColorOverride: colorHex,
+            pedestalColorOverride: charColorHex,
           });
-          model.root.scale.setScalar(0.68);
+          model.root.scale.setScalar(0.92);
           model.root.userData.ludoPlayerId = p.id;
           model.root.userData.ludoTokenIndex = tokenIdx;
 
@@ -415,7 +439,7 @@ export const Board3DScene: React.FC<Board3DSceneProps> = ({
     }
 
     const actorScale =
-      gameMode === 'monopoly' ? 0.95 : getTileScale(totalSquares);
+      gameMode === 'monopoly' ? 1.24 : getTileScale(totalSquares) * 1.28;
     players.forEach((p, idx) => {
       const model = buildCharacter3D(p.characterId, p.name);
       model.root.scale.setScalar(actorScale);
@@ -566,53 +590,186 @@ export const Board3DScene: React.FC<Board3DSceneProps> = ({
     maxAnisotropyRef.current = maxAnisotropy;
     setSceneVersion((v) => v + 1);
 
-    // Raycast click on selectable 3D Ludo tokens
+    // Reliable single-tap raycast on BOTH player animal figurines and their board squares
     const raycaster = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
-    let pointerDownPos = { x: 0, y: 0 };
+    let activeTap: {
+      pointerId: number;
+      x: number;
+      y: number;
+      time: number;
+      pointerType: string;
+    } | null = null;
 
     const onPointerDown = (e: PointerEvent) => {
-      pointerDownPos = { x: e.clientX, y: e.clientY };
+      if (!e.isPrimary || activeTap !== null) {
+        activeTap = null;
+        return;
+      }
+      activeTap = {
+        pointerId: e.pointerId,
+        x: e.clientX,
+        y: e.clientY,
+        time: performance.now(),
+        pointerType: e.pointerType,
+      };
     };
+
+    const onPointerCancel = (e: PointerEvent) => {
+      if (activeTap && e.pointerId === activeTap.pointerId) {
+        activeTap = null;
+      }
+    };
+
     const onPointerUp = (e: PointerEvent) => {
-      const dist = Math.hypot(
-        e.clientX - pointerDownPos.x,
-        e.clientY - pointerDownPos.y
-      );
-      if (dist > 6) return;
+      if (!activeTap || e.pointerId !== activeTap.pointerId) return;
+      const tap = activeTap;
+      activeTap = null;
+
+      const dist = Math.hypot(e.clientX - tap.x, e.clientY - tap.y);
+      const maxSlop = tap.pointerType === 'touch' ? 26 : 10;
+      if (dist > maxSlop || performance.now() - tap.time > 650) return;
+
       const rect = renderer.domElement.getBoundingClientRect();
       pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
       pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
       raycaster.setFromCamera(pointer, camera);
 
-      if (
-        propsRef.current.gameMode === 'ludo' &&
-        propsRef.current.ludoSelectableTokens.length > 0
-      ) {
-        const activeP =
-          propsRef.current.players[propsRef.current.currentPlayerIndex];
-        if (activeP && !activeP.isBot) {
-          const selectableRoots: THREE.Object3D[] = [];
-          propsRef.current.ludoSelectableTokens.forEach((tIdx) => {
-            const actor = actorsRef.current.get(`${activeP.id}:t${tIdx}`);
-            if (actor) selectableRoots.push(actor.model.root);
-          });
-          if (selectableRoots.length > 0) {
-            const tokenHits = raycaster.intersectObjects(selectableRoots, true);
-            if (tokenHits.length > 0) {
-              let node: THREE.Object3D | null = tokenHits[0].object;
-              while (node && node.userData.ludoTokenIndex === undefined) {
-                node = node.parent;
-              }
-              if (node && typeof node.userData.ludoTokenIndex === 'number') {
-                propsRef.current.onClickLudoToken?.(node.userData.ludoTokenIndex);
+      const activeP = propsRef.current.players[propsRef.current.currentPlayerIndex];
+      if (!activeP || activeP.isBot) return;
+
+      const modeNow = propsRef.current.gameMode;
+      const selectable = propsRef.current.ludoSelectableTokens;
+
+      const restoreFollowIfNeeded = () => {
+        if (propsRef.current.cameraPreset === 'follow') {
+          cameraMoveActiveRef.current = true;
+        }
+      };
+
+      if (modeNow === 'ludo' && selectable.length > 0) {
+        // 1) Direct hit on selectable player animal (or its generous hit collider)
+        const selectableRoots: THREE.Object3D[] = [];
+        selectable.forEach((tIdx) => {
+          const actor = actorsRef.current.get(`${activeP.id}:t${tIdx}`);
+          if (actor) selectableRoots.push(actor.model.root);
+        });
+        if (selectableRoots.length > 0) {
+          const tokenHits = raycaster.intersectObjects(selectableRoots, true);
+          if (tokenHits.length > 0) {
+            let node: THREE.Object3D | null = tokenHits[0].object;
+            while (node && node.userData.ludoTokenIndex === undefined) {
+              node = node.parent;
+            }
+            if (node && typeof node.userData.ludoTokenIndex === 'number') {
+              restoreFollowIfNeeded();
+              propsRef.current.onClickLudoToken?.(node.userData.ludoTokenIndex);
+              return;
+            }
+          }
+        }
+
+        // 2) Fallback: tap landed on the board square or yard pad of a selectable token
+        if (raycaster.ray.intersectPlane(_boardPlane, _planeHit)) {
+          const lColor = activeP.ludoColor ?? 'red';
+          let bestToken: number | null = null;
+          let bestDist = Infinity;
+          selectable.forEach((tIdx) => {
+            const step = activeP.ludoTokens[tIdx];
+            const tilePos = getLudoTokenWorldPos(lColor, step, tIdx);
+            const dx = Math.abs(_planeHit.x - tilePos.x);
+            const dz = Math.abs(_planeHit.z - tilePos.z);
+            const inside =
+              step < 0
+                ? Math.hypot(dx, dz) <= 0.62
+                : dx <= LUDO_TILE_SIZE * 0.56 && dz <= LUDO_TILE_SIZE * 0.56;
+            if (inside) {
+              const d = dx * dx + dz * dz;
+              if (d < bestDist) {
+                bestDist = d;
+                bestToken = tIdx;
               }
             }
+          });
+          if (bestToken !== null) {
+            restoreFollowIfNeeded();
+            propsRef.current.onClickLudoToken?.(bestToken);
+            return;
+          }
+        }
+        return;
+      }
+
+      // When awaiting roll: tapping either the active player's 3D animal OR its occupied square rolls!
+      if (!propsRef.current.onTapPlayerOrSquare) return;
+
+      const activeRoots: THREE.Object3D[] = [];
+      if (modeNow === 'ludo') {
+        activeP.ludoTokens.forEach((step, tIdx) => {
+          if (step === 56) return;
+          const actor = actorsRef.current.get(`${activeP.id}:t${tIdx}`);
+          if (actor) activeRoots.push(actor.model.root);
+        });
+      } else {
+        const actor = actorsRef.current.get(activeP.id);
+        if (actor) activeRoots.push(actor.model.root);
+      }
+
+      if (activeRoots.length > 0 && raycaster.intersectObjects(activeRoots, true).length > 0) {
+        restoreFollowIfNeeded();
+        propsRef.current.onTapPlayerOrSquare();
+        return;
+      }
+
+      if (raycaster.ray.intersectPlane(_boardPlane, _planeHit)) {
+        if (modeNow === 'ludo') {
+          const lColor = activeP.ludoColor ?? 'red';
+          const hitLudoSquare = activeP.ludoTokens.some((step, tIdx) => {
+            if (step === 56) return false;
+            const tilePos = getLudoTokenWorldPos(lColor, step, tIdx);
+            const dx = Math.abs(_planeHit.x - tilePos.x);
+            const dz = Math.abs(_planeHit.z - tilePos.z);
+            return step < 0
+              ? Math.hypot(dx, dz) <= 0.62
+              : dx <= LUDO_TILE_SIZE * 0.56 && dz <= LUDO_TILE_SIZE * 0.56;
+          });
+          if (hitLudoSquare) {
+            restoreFollowIfNeeded();
+            propsRef.current.onTapPlayerOrSquare();
+          }
+        } else if (modeNow === 'monopoly') {
+          const layout = getMonopolySpaceLayout(activeP.position);
+          const dx = _planeHit.x - layout.x;
+          const dz = _planeHit.z - layout.z;
+          const cos = Math.cos(-layout.rotY);
+          const sin = Math.sin(-layout.rotY);
+          const lx = dx * cos - dz * sin;
+          const lz = dx * sin + dz * cos;
+          if (
+            Math.abs(lx) <= layout.width * 0.54 &&
+            Math.abs(lz) <= layout.depth * 0.54
+          ) {
+            restoreFollowIfNeeded();
+            propsRef.current.onTapPlayerOrSquare();
+          }
+        } else {
+          const sqPos = getSquareWorldPos(
+            activeP.position,
+            propsRef.current.totalSquares
+          );
+          const halfSq = getTileSize(propsRef.current.totalSquares) * 0.56;
+          if (
+            Math.abs(_planeHit.x - sqPos.x) <= halfSq &&
+            Math.abs(_planeHit.z - sqPos.z) <= halfSq
+          ) {
+            restoreFollowIfNeeded();
+            propsRef.current.onTapPlayerOrSquare();
           }
         }
       }
     };
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
+    renderer.domElement.addEventListener('pointercancel', onPointerCancel);
     renderer.domElement.addEventListener('pointerup', onPointerUp);
 
     if (!isSoftwareGl) {
@@ -679,10 +836,20 @@ export const Board3DScene: React.FC<Board3DSceneProps> = ({
       const currSpan = getActiveBoardSpan(modeNow, currTotalSquares);
       const spanFactor = Math.max(currSpan.width, currSpan.depth) / 11.5;
 
-      // Update board highlights / Monopoly ownership & animations
+      const activePlayer = currPlayers[currIdx];
+      const activePlayerId = winId ? undefined : activePlayer?.id;
+
+      // Update board highlights / character-matched occupied squares / Monopoly ownership
       snakesBoardRef.current?.setHighlightedConnection(litConnId);
+      snakesBoardRef.current?.updateOccupiedSquares(currPlayers, activePlayerId);
       monopolyBoardRef.current?.updateOwnership(ownershipNow, currPlayers);
+      monopolyBoardRef.current?.updateOccupiedSquares(currPlayers, activePlayerId);
       monopolyBoardRef.current?.updateAnimations(dt);
+      ludoBoardRef.current?.updateOccupiedSquares(
+        currPlayers,
+        activePlayerId,
+        selectableTokensNow
+      );
 
       const resolvePropPlacePos = (
         place: MonopolyPropPlace,
@@ -1063,8 +1230,6 @@ export const Board3DScene: React.FC<Board3DSceneProps> = ({
         });
       }
 
-      const activePlayer = currPlayers[currIdx];
-
       if (modeNow === 'ludo') {
         // Group tokens sharing same track/home square
         const ludoCellGroups = new Map<string, Array<{ p: Player; tokenIdx: number }>>();
@@ -1239,7 +1404,7 @@ export const Board3DScene: React.FC<Board3DSceneProps> = ({
       } else {
         // Snakes & Ladders / Slides & Ladders / Monopoly
         const currTileScale =
-          modeNow === 'monopoly' ? 0.92 : getTileScale(currTotalSquares);
+          modeNow === 'monopoly' ? 1.2 : getTileScale(currTotalSquares) * 1.24;
         const cellGroups = new Map<number, Player[]>();
         currPlayers.forEach((p) => {
           if (p.bankrupt) return;
@@ -1642,6 +1807,7 @@ export const Board3DScene: React.FC<Board3DSceneProps> = ({
       controls.removeEventListener('start', handleControlStart);
       controls.dispose();
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
+      renderer.domElement.removeEventListener('pointercancel', onPointerCancel);
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);

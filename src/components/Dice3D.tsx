@@ -423,13 +423,13 @@ const StaticBoardDiceCanvas: React.FC<{
         disabled={disabled}
         aria-label={ariaLabel}
         title={disabled ? undefined : 'Click or press Space to roll'}
-        className={`relative shrink-0 ${
+        className={`relative shrink-0 touch-manipulation select-none ${
           isDual
             ? 'h-16 sm:h-24 px-2 sm:px-3 rounded-xl sm:rounded-2xl gap-1.5 sm:gap-2.5'
             : 'w-16 h-16 sm:w-24 sm:h-24 rounded-xl sm:rounded-2xl'
         } bg-[#FFFDF9] border-2 border-[#CFC5B4] shadow-[0_6px_0_#BFB39E,0_12px_24px_rgba(20,24,22,0.28)] flex items-center justify-center transition-transform duration-150 ${
           isRolling ? 'animate-dice-tumble' : ''
-        } ${disabled ? 'opacity-75 cursor-not-allowed' : 'cursor-pointer'}`}
+        } ${disabled ? 'opacity-75 cursor-not-allowed' : 'active:scale-[0.96] cursor-pointer'}`}
       >
         <DieFaceSvg
           val={value}
@@ -452,14 +452,14 @@ const StaticBoardDiceCanvas: React.FC<{
       disabled={disabled}
       aria-label={ariaLabel}
       title={disabled ? undefined : 'Click or press Space to roll'}
-      className={`relative bg-transparent border-0 p-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2F6B4F] rounded-2xl transition-transform duration-150 ${
+      className={`relative bg-transparent border-0 p-0 touch-manipulation select-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2F6B4F] rounded-2xl transition-transform duration-150 ${
         isDual
           ? 'w-[168px] h-[136px] sm:w-[236px] sm:h-[190px]'
           : 'w-[138px] h-[138px] sm:w-[190px] sm:h-[190px]'
       } ${
         disabled
           ? 'cursor-not-allowed'
-          : 'hover:scale-[1.03] active:scale-[0.97] cursor-pointer'
+          : '[@media(hover:hover)]:hover:scale-[1.03] active:scale-[0.96] cursor-pointer'
       }`}
     >
       <div ref={mountRef} className="w-full h-full pointer-events-none" />
@@ -505,7 +505,7 @@ export const Dice3D: React.FC<Dice3DProps> = ({
         onClick={onRoll}
         disabled={disabled}
         aria-label={ariaLabel}
-        className={`relative shrink-0 ${
+        className={`relative shrink-0 touch-manipulation select-none ${
           compact
             ? isDual
               ? 'h-12 px-1.5 rounded-xl gap-1'
@@ -518,7 +518,7 @@ export const Dice3D: React.FC<Dice3DProps> = ({
         } ${
           disabled
             ? 'opacity-70 cursor-not-allowed'
-            : 'hover:-translate-y-0.5 active:translate-y-0.5 cursor-pointer'
+            : '[@media(hover:hover)]:hover:-translate-y-0.5 active:translate-y-0.5 cursor-pointer'
         }`}
       >
         <DieFaceSvg
@@ -539,12 +539,12 @@ export const Dice3D: React.FC<Dice3DProps> = ({
           onClick={onRoll}
           disabled={disabled}
           style={!disabled ? { backgroundColor: accentColor } : undefined}
-          className={`w-full ${
+          className={`w-full touch-manipulation select-none ${
             compact ? 'min-h-[44px] px-3 py-2 text-xs' : 'min-h-[48px] px-5 py-3 text-sm'
           } rounded-xl font-semibold text-white flex items-center justify-center gap-1.5 transition-all duration-150 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2F6B4F] ${
             disabled
               ? 'bg-[#8E9490] cursor-not-allowed'
-              : 'shadow-[0_3px_0_rgba(0,0,0,0.22)] hover:brightness-105 active:translate-y-0.5 cursor-pointer'
+              : 'shadow-[0_3px_0_rgba(0,0,0,0.22)] [@media(hover:hover)]:hover:brightness-105 active:translate-y-0.5 cursor-pointer'
           }`}
         >
           <Dices className="w-4 h-4 shrink-0" />

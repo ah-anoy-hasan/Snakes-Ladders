@@ -12,6 +12,15 @@
     background-color: #F4F1EA;
     color: #1F2421;
   }
+
+  button,
+  [role="button"],
+  a,
+  input,
+  select {
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
 }
 
 .font-display {
